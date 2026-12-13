@@ -43,7 +43,7 @@ Use the rust-analyzer LSP plugin for code intelligence: analyzing code, finding 
 Run "cargo check" before using it to update its indexes, after changing *.rs files.
 
 ## Code Quality Gates
-Make the code unit testable. Add tests if feasible. Add e2e tests for all commands/subcommands.
+Make the code unit testable. New or changed logic comes with unit tests; only a change with no behaviour to test (a lint fix, a dependency bump) goes without. Add e2e tests for all commands/subcommands.
 
 Performance is key. For storage uploads/downloads and stream APIs, prefer streaming bodies (`reqwest::Body::wrap_stream`, `bytes_stream()`) over reading whole payloads into memory. Apply this anywhere a single request can carry an arbitrarily large blob.
 
