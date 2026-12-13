@@ -13,7 +13,8 @@ Keep all documentation in `./hoppy-knowledgebase/` as `*.md` markdown files with
 
 Organize in subfolders. Use `[[wikilinks]]` for cross-references. Keep Obsidian-compatible.
 
-**Always use hyalo for knowledgebase interactions — never use Edit/Read/Grep directly:**
+**Always use hyalo for knowledgebase interactions — never use Edit/Read/Grep directly, except as the fallback bullet below allows:**
+- **Read content**: `hyalo read <path>`, `hyalo read <path> --section "Heading"`
 - **Search/filter**: `hyalo find --property status=planned --tag iteration`
 - **Body search**: `hyalo find "broken links"` or regex: `hyalo find -e 'TODO|FIXME'`
 - **Title regex**: `hyalo find --property 'title~=link'`
@@ -24,7 +25,7 @@ Organize in subfolders. Use `[[wikilinks]]` for cross-references. Keep Obsidian-
 - **Manage lint rules**: `hyalo lint-rules list`, `hyalo lint-rules show MD013`, `hyalo lint-rules set MD013 --enabled false`, `hyalo lint-rules set MD013 --severity error`
 - **Manage schemas**: `hyalo types list`, `hyalo types show <name>`, `hyalo types set <name> --required title,date`
 - **Saved views**: `hyalo views`, `hyalo find --view planned`, `hyalo find --view stale-in-progress`
-- Only fall back to Edit for body content changes (markdown prose) that hyalo can't handle
+- Only fall back to Edit for body content changes (markdown prose) that hyalo can't handle, and use Read only on the file you are about to Edit, when the Edit tool requires it. This is stricter than the generated `.claude/rules/knowledgebase.md`, which also allows Read wherever hyalo falls short; this file wins.
 - **Do NOT pass `--dir hoppy-knowledgebase/`** — `.hyalo.toml` already sets it as the default
 - **Use `--format text`** for compact LLM-friendly output
 
