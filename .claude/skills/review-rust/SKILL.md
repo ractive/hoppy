@@ -120,7 +120,9 @@ where relevant:
   `Debug` (almost always), `Clone`, `PartialEq`, `Eq`, `Hash`, `Display` (for user-facing
   types), `Default` (when a sensible default exists), `Send + Sync` (when possible).
 - **Error types**: Custom errors should implement `std::error::Error`, `Display`, and `Debug`.
-  Use `thiserror` for library errors, `anyhow` for application errors. Error variants should
+  In this workspace `bunny-net-api` (the published library) and `hoppy-cli` use `anyhow` with
+  `anyhow::Context`, as CLAUDE.md asks; do not report that as a defect. Where a crate already
+  defines `thiserror` types (`bunny-syslog-receiver`), keep to them. Error variants should
   carry enough context to be actionable.
 - **Builder pattern**: For structs with many optional fields, a builder is more ergonomic than
   a constructor with many parameters. Check that builders validate at build time, not use time.
