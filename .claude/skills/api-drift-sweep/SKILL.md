@@ -7,8 +7,7 @@ description: >
   Use this skill when the user says /api-drift-sweep, "run a drift sweep",
   "check for API drift", "refresh the fixture report", "run the live API
   sweep", or wants to know whether the bunny.net API grew fields the client
-  doesn't model yet. This is the successor to the retired fixture-refresh
-  --apply workflow: it NEVER modifies fixtures/.
+  doesn't model yet. It never modifies fixtures/.
 ---
 
 # API drift sweep

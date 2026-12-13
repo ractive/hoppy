@@ -231,12 +231,13 @@ private helper.
 
 As part of the review, run these tools and incorporate their output:
 
-- **`cargo check`**: Verify the code compiles. Report any errors or warnings.
-- **`cargo clippy -- -W clippy::pedantic`**: Run clippy with pedantic lints. Don't blindly
+- **`cargo check --workspace --all-targets`**: Verify the code compiles. Report any errors or warnings.
+  Keep `--workspace` on all three commands: the root manifest's `default-members` is only `crates/hoppy-cli`.
+- **`cargo clippy --workspace --all-targets -- -W clippy::pedantic`**: Run clippy with pedantic lints. Don't blindly
   report every lint — assess which ones point to real issues vs noise. Key lints to watch:
   `needless_collect`, `large_enum_variant`, `redundant_allocation`, `manual_map`,
   `missing_errors_doc`, `missing_panics_doc`.
-- **`cargo test`**: Run the test suite. Report failures. Note if test coverage seems thin for
+- **`cargo test --workspace --quiet`**: Run the test suite. Report failures. Note if test coverage seems thin for
   the code under review.
 - **rust-analyzer**: Use the LSP for go-to-definition, find-references, and type information
   when you need to trace how a type or function is used across the codebase.

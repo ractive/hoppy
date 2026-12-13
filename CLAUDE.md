@@ -1,5 +1,5 @@
 # Agents
-Delegate the work to agents whenever possible to avoid automatic context compaction.
+Delegate when the work splits into independent pieces that are each large enough to repay a subagent's start-up reading: separate API services or commands implemented in parallel, broad searches across the workspace, or long test and dogfooding runs whose output would otherwise fill the context. Give each a narrow brief and ask for a compact result. Do small or tightly coupled changes directly.
 
 # Documentation
 
@@ -61,7 +61,7 @@ Do *not* merge with `--squash`.
 - No `clone()` unless the borrow checker demands it — try references first
 - No unnecessary `pub` on struct fields
 - All build/runtime code stays in Rust — no polyglot tooling in the build (no Bun, Node, Python scripts). Knowledgebase helper scripts under `hoppy-knowledgebase/` are exempt: they're auditable shell snippets, not part of the build.
-- New API service coverage goes into `crates/bunny-net-api/src/<service>/` as a feature-gated module (declare the feature in `crates/bunny-net-api/Cargo.toml` and add `pub mod <service>;` to `crates/bunny-net-api/src/lib.rs`). The `bunny-net-api-<domain>` per-crate pattern was retired in iter-32 — see `decision-log.md`.
+- New API service coverage goes into `crates/bunny-net-api/src/<service>/` as a feature-gated module (declare the feature in `crates/bunny-net-api/Cargo.toml` and add `pub mod <service>;` to `crates/bunny-net-api/src/lib.rs`). Do not add a crate per API domain; that is the retired `bunny-api-<domain>` layout older knowledgebase files still show — see `decision-log.md`.
 - The CLI binary lives in `crates/hoppy-cli/` (package name `hoppy-cli`, binary name `hoppy`).
 
 ## PR Discipline
@@ -70,7 +70,7 @@ Do *not* merge with `--squash`.
 - Self-review the diff before requesting review — catch fmt, clippy, dead code yourself
 
 ## Integration Tests
-Integration tests live in `tests/e2e/` per crate, declared via `[[test]] name = "e2e" path = "tests/e2e/mod.rs"` in `Cargo.toml`. Add new test files as `mod` declarations in `tests/e2e/mod.rs`, not as new top-level files under `tests/` — top-level files become separate binaries and each one re-links the crate from scratch.
+Integration tests are explicit `[[test]]` targets in each crate's `Cargo.toml`: `crates/hoppy-cli` has one (`e2e`, `tests/e2e/mod.rs`), `crates/bunny-net-api` has one per API domain (`e2e-<domain>`, `tests/<domain>/e2e/mod.rs`). Add new test files as `mod` declarations in the matching `mod.rs`, not as new top-level files under `tests/` — top-level files become separate binaries and each one re-links the crate from scratch.
 
 Recorded live responses never overwrite `fixtures/` — fixture values are test contracts (decision 2026-07-10). To check the live API for drift, run the `/api-drift-sweep` skill: it records the live suite into a scratch dir (`HOPPY_RECORD_DIR=$(pwd)/fixtures-recorded cargo test --workspace --features live-api -- --test-threads=1`, single-threaded so tests don't race on filenames) and generates a read-only shape/leak report via `fixture-refresh --shape-report`. Fixture updates happen only inside an iteration that changes client types, fixtures, and tests together.
 
