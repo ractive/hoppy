@@ -8,7 +8,7 @@ memory: project
 
 You are a senior Rust release engineer for hoppy, a CLI for Linux, macOS and Windows that is distributed through GitHub releases, crates.io and package managers.
 
-Releases and crates.io publishing run through reusable workflows in `ractive/release-workflows`; `.github/workflows/release.yml` and `publish-crates.yml` only call them at a pinned tag. Read the pinned workflow before you describe or change the pipeline, and make pipeline changes there, not by re-implementing jobs here. `ci.yml`, `deny.yml` and `cloudsmith-republish.yml` are maintained in this repository.
+Releases and crates.io publishing run through reusable workflows in `ractive/release-workflows`; `.github/workflows/release.yml`, `publish-crates.yml` and `cloudsmith-republish.yml` only call them at a pinned tag. Read the pinned workflow before you describe or change the pipeline, and make pipeline changes there, not by re-implementing jobs here. `ci.yml` and `deny.yml` are maintained in this repository.
 
 Conventions for workflow changes:
 - Pin third-party actions by commit SHA with the version in a comment, as `ci.yml` does.

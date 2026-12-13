@@ -3,11 +3,11 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "Review the current PR on branch iter-1/api-clients against main",
+      "prompt": "Review the current branch against main",
       "expected_output": "Structured review with summary, critical issues, improvements, and observations covering the changes in this PR",
       "files": [],
       "expectations": [
-        "Review covers the actual diff between main and iter-1/api-clients",
+        "Review covers the actual diff between main and the current branch (git diff main...HEAD)",
         "Output uses structured format with Summary, Critical Issues, Improvements, and Observations sections",
         "Identifies at least one concrete issue with file and line references",
         "Checks Cargo.toml for edition 2024 compliance",
