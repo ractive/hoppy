@@ -78,6 +78,23 @@ pub struct LogEvent {
     pub message: String,
 }
 
+/// `t` as RFC 3339 with the sender's offset (`+00:00` for UTC, never `Z`)
+/// and the fraction in 0, 3, 6 or 9 digits, as chrono's `to_rfc3339`
+/// (`SecondsFormat::AutoSi`) wrote it before syslog_loose moved to jiff.
+fn rfc3339(t: &jiff::ZonedDateTime) -> String {
+    let ns = t.subsec_nanosecond();
+    let digits = if ns == 0 {
+        0
+    } else if ns % 1_000_000 == 0 {
+        3
+    } else if ns % 1_000 == 0 {
+        6
+    } else {
+        9
+    };
+    format!("{:.digits$}", t.timestamp().display_with_offset(t.offset()))
+}
+
 impl LogEvent {
     /// Build a [`LogEvent`] from a raw frame payload. Returns `None` if the
     /// frame doesn't parse as syslog at all (caller logs and drops it).
@@ -92,7 +109,7 @@ impl LogEvent {
         // the frame is gibberish. Treat "no priority" as "couldn't parse".
         msg.severity?;
         Some(Self {
-            timestamp: msg.timestamp.map(|t| t.to_rfc3339()),
+            timestamp: msg.timestamp.map(|t| rfc3339(&t)),
             hostname: msg.hostname.map(str::to_owned),
             app_name: msg.appname.map(str::to_owned),
             proc_id: msg.procid.map(|p| p.to_string()),
@@ -351,6 +368,41 @@ mod tests {
 
         cancel.cancel();
         server.await.expect("server task panicked").unwrap();
+    }
+
+    #[test]
+    fn timestamp_keeps_the_senders_offset_and_fraction() {
+        // RFC 3339 with the offset the sender gave (not converted to UTC or
+        // `Z`) and the fraction it sent, as chrono's `to_rfc3339` produced
+        // before syslog_loose moved to jiff.
+        let evt =
+            LogEvent::from_frame(b"<14>1 2026-12-19T10:00:00.123+02:00 edge-1 bunny 42 - - hello")
+                .expect("parses");
+        assert_eq!(
+            evt.timestamp.as_deref(),
+            Some("2026-12-19T10:00:00.123+02:00")
+        );
+        let utc = LogEvent::from_frame(b"<14>1 2026-12-19T08:00:00Z edge-1 bunny 42 - - hello")
+            .expect("parses");
+        assert_eq!(utc.timestamp.as_deref(), Some("2026-12-19T08:00:00+00:00"));
+        for (sent, kept) in [
+            (
+                "2026-12-19T10:00:00.1+02:00",
+                "2026-12-19T10:00:00.100+02:00",
+            ),
+            (
+                "2026-12-19T10:00:00.1234-05:00",
+                "2026-12-19T10:00:00.123400-05:00",
+            ),
+            (
+                "2026-12-19T10:00:00.123456789Z",
+                "2026-12-19T10:00:00.123456789+00:00",
+            ),
+        ] {
+            let frame = format!("<14>1 {sent} edge-1 bunny 42 - - hello");
+            let evt = LogEvent::from_frame(frame.as_bytes()).expect("parses");
+            assert_eq!(evt.timestamp.as_deref(), Some(kept), "{sent}");
+        }
     }
 
     #[test]
