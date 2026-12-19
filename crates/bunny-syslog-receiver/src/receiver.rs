@@ -92,7 +92,9 @@ impl LogEvent {
         // the frame is gibberish. Treat "no priority" as "couldn't parse".
         msg.severity?;
         Some(Self {
-            timestamp: msg.timestamp.map(|t| t.to_rfc3339()),
+            timestamp: msg
+                .timestamp
+                .map(|t| t.timestamp().display_with_offset(t.offset()).to_string()),
             hostname: msg.hostname.map(str::to_owned),
             app_name: msg.appname.map(str::to_owned),
             proc_id: msg.procid.map(|p| p.to_string()),
@@ -351,6 +353,23 @@ mod tests {
 
         cancel.cancel();
         server.await.expect("server task panicked").unwrap();
+    }
+
+    #[test]
+    fn timestamp_keeps_the_senders_offset_and_fraction() {
+        // RFC 3339 with the offset the sender gave (not converted to UTC or
+        // `Z`) and the fraction it sent, as chrono's `to_rfc3339` produced
+        // before syslog_loose moved to jiff.
+        let evt =
+            LogEvent::from_frame(b"<14>1 2026-12-19T10:00:00.123+02:00 edge-1 bunny 42 - - hello")
+                .expect("parses");
+        assert_eq!(
+            evt.timestamp.as_deref(),
+            Some("2026-12-19T10:00:00.123+02:00")
+        );
+        let utc = LogEvent::from_frame(b"<14>1 2026-12-19T08:00:00Z edge-1 bunny 42 - - hello")
+            .expect("parses");
+        assert_eq!(utc.timestamp.as_deref(), Some("2026-12-19T08:00:00+00:00"));
     }
 
     #[test]
