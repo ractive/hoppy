@@ -14,7 +14,9 @@ anyhow.workspace = true
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "process", "time"] }
 tokio-util = { workspace = true, features = ["io"] }
-syslog_loose = "0.23"
+syslog_loose = "0.24"
+# The timestamp type syslog_loose 0.24 returns (formatted in receiver.rs).
+jiff = "1.1"
 thiserror = "2"
 async-trait = "0.1"
 tracing = "0.1"
