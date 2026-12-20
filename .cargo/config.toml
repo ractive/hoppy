@@ -10,3 +10,11 @@ xtask = "run --package xtask --"
 # release.yml fails a Windows build whose binary imports the dynamic runtime.
 [target.'cfg(all(target_os = "windows", target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# libtest runs each test on a thread with a 2 MiB stack. Building the whole
+# clap command tree in a debug build needs more since clap 4.6.10
+# (cli_parse_tests overflowed); the binary parses on its main thread (8 MiB on
+# Linux and macOS) and is not affected. Spawned threads read RUST_MIN_STACK;
+# tokio's workers set their own size and ignore it.
+[env]
+RUST_MIN_STACK = "8388608"
