@@ -278,7 +278,7 @@ async fn db_delete_dry_run_zero_requests() {
 
     assert!(output.status.success());
     assert_eq!(
-        count_requests(&server, "DELETE", "/v1/databases/db-001").await,
+        count_requests(&server, "DELETE", "/v3/databases/db-001").await,
         0
     );
 }

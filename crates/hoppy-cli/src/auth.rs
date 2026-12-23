@@ -124,11 +124,21 @@ fn is_auth_error(error: &str) -> bool {
 
 fn explain_scoped_key_error(error: &str) -> Option<&'static str> {
     let has = |needles: &[&str]| needles.iter().any(|n| error.contains(n));
-    // The Database API v1 has no scoped-key support at all; v2 has.
+    // The Database API v1 has no scoped-key support at all. v3 words a missing
+    // permission the same way, but only v1 wraps it in `{"error": …}`.
+    if has(&[r#""error":"You are not allowed to perform this action""#]) {
+        return Some(
+            "BUNNY_API_KEY is a scoped key. `db group`, `db fork`, `db restore`, \
+             `db versions` and `db create --group` use bunny's v1 database API, which \
+             rejects scoped keys; use the account API key",
+        );
+    }
     if has(&["You are not allowed to perform this action"]) {
         return Some(
-            "BUNNY_API_KEY is a scoped key, which bunny's v1 database API rejects; \
-             use the `hoppy db v2 …` commands or the account API key",
+            "BUNNY_API_KEY is a scoped key without the `Database` permission or the database \
+             this needs, or one that does not allow this IP address. Listing and creating \
+             need access to all databases. `db config` and `db active-usage` work only with \
+             the account API key",
         );
     }
     if has(&[
@@ -379,9 +389,11 @@ mod tests {
     }
 
     #[test]
-    fn database_v1_rejection_points_at_v2() {
-        let err = r#"HTTP 403 Forbidden: {"error":"You are not allowed to perform this action"}"#;
-        assert!(explain(err).unwrap().contains("hoppy db v2"));
+    fn database_v1_rejection_is_not_blamed_on_a_permission() {
+        let v1 = r#"HTTP 403 Forbidden: {"error":"You are not allowed to perform this action"}"#;
+        assert!(explain(v1).unwrap().contains("rejects scoped keys"));
+        let v3 = "HTTP 403 Forbidden: You are not allowed to perform this action";
+        assert!(explain(v3).unwrap().contains("`Database` permission"));
     }
 
     #[test]

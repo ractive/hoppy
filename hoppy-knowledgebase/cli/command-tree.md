@@ -45,7 +45,7 @@ Available on every command (`global = true` in clap), not repeated per-subcomman
 | `shield` | container | Security (WAF/DDoS/rate-limit) |
 | `script` | container | Edge scripting |
 | `container` | container | Magic Containers |
-| `db` | container | bunny.net Database (libSQL) |
+| `db` | container | bunny.net Database (libSQL), API v3; `db group`, `fork`, `restore`, `versions` still v1 (iter-93) |
 | `logs` | container | CDN access logs + origin error logs (retrieval only) |
 | `auth` | leaf | Validate API key, show billing |
 | `statistics` | leaf | Account-level CDN stats |

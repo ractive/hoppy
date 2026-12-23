@@ -636,9 +636,11 @@ async fn mount_search_world(server: &MockServer) {
     get_json(server, "/pullzone/11", &zone.to_string()).await;
     get_json(
         server,
-        "/v1/databases",
-        r#"{"databases":[{"name":"study2go-db","id":"db_1","url":"libsql://x","block_reads":false,"block_writes":false,"allow_attach":false,"group_id":"g","group_name":"EU","is_schema":false,"schema":null,"version":"1","size_max":"1","current_size":"1"},
-            {"name":"unrelated","id":"db_2","url":"libsql://y","block_reads":false,"block_writes":false,"allow_attach":false,"group_id":"g","group_name":"EU","is_schema":false,"schema":null,"version":"1","size_max":"1","current_size":"1"}]}"#,
+        "/v3/databases",
+        r#"{"Items":[
+            {"Name":"study2go-db","Id":"db_1","Url":"libsql://x","BlockReads":false,"BlockWrites":false,"SizeMaxBytes":1,"CurrentSizeBytes":1,"StorageRegion":"eu-west-1","PrimaryRegions":["DE"],"ReplicasRegions":[]},
+            {"Name":"unrelated","Id":"db_2","Url":"libsql://y","BlockReads":false,"BlockWrites":false,"SizeMaxBytes":1,"CurrentSizeBytes":1,"StorageRegion":"eu-west-1","PrimaryRegions":["DE"],"ReplicasRegions":[]}],
+            "CurrentPage":1,"TotalItems":2,"HasMoreItems":false}"#,
     )
     .await;
 }
@@ -722,7 +724,7 @@ async fn search_client_side_failures_warn_without_failing() {
         r#"{"Query":"x","Total":1,"From":0,"Size":20,"SearchResults":[{"Type":"dns","Id":5,"Name":"x.ch"}]}"#,
     )
     .await;
-    // /apps and /v1/databases are unmocked (404).
+    // /apps and /v3/databases are unmocked (404).
     let output = support::hoppy_mock_cmd("test-api-key", &server.uri())
         .args(["--format", "json", "search", "x"])
         .output()

@@ -185,12 +185,13 @@ JSON output: pass `--format json` for NDJSON. `--format table` is rejected (logs
 ## Database (libSQL)
 
 ```bash
-# Group + DB lifecycle
-hoppy db group create --display-name EU --storage-region eu-west-1 \
+# Lifecycle (`db config show` lists the regions)
+hoppy db create --name my-app --storage-region eu-west-1 \
     --primary-region DE --replicas-region UK
-hoppy db create --slug my-app --group group_01HX...
-hoppy db list
+hoppy db list --search my-app
 hoppy db get db_01HX...
+hoppy db update db_01HX... --replicas-region UK --replicas-region NY
+hoppy db delete db_01HX...
 
 # Auth tokens (JWT redacted by default — pass --reveal to print)
 hoppy db token mint --db-id db_01HX... --authorization full-access
@@ -206,8 +207,14 @@ hoppy db live --id db_01HX... --id db_02HX...
 
 By default, `hoppy db token mint` prints `{ "token": "<set, length=N>", ... }`
 to keep JWTs out of logs and CI output. Use the global `--reveal` flag to opt
-in to the raw token. Slugs are validated locally (`^[a-z][a-z0-9-]{0,23}$`)
-because the bunny API silently 500s on overlong values.
+in to the raw token. Names may use lowercase letters, digits and `-`, up to 16
+characters.
+
+`db group`, `db fork`, `db restore`, `db versions` and `db create --group` use
+bunny's v1 database API, because its current API (v3) has no replacement. bunny
+no longer documents v1, so these may stop working, and they need the account API
+key. `db create` puts each database in a group of its own; the first part of the
+database's URL is that group's ID without `group_`.
 
 ## Account & Billing
 
@@ -304,7 +311,10 @@ more than the obvious permission:
 | `storage ls`, `storage download` | `StorageZone.Read` on all storage zones, or `BUNNY_STORAGE_KEY` |
 | `storage upload`, `storage rm` | `StorageZone.Update` on all storage zones, or `BUNNY_STORAGE_KEY` |
 | `stream video upload --resumable` | `VideoLibrary.Update`, or `BUNNY_STREAM_KEY` |
-| `db` | Use `db v2 …`: bunny's v1 database API rejects scoped keys |
+| `db create` | `Database.Create`, plus `Database.Read` to show the result |
+| `db token mint`, `db ping` | `Database.Update` (`db ping` also `Database.Read`) |
+| `db config`, `db active-usage` | The account key: no permission covers them |
+| `db group`, `db fork`, `db restore`, `db versions`, `db create --group` | The account key: these use bunny's v1 database API, which rejects scoped keys |
 | `apikey`, `search`, `user` | The account key: bunny does not accept scoped keys here (`apikey scoped` also works with a `--global-allow` key) |
 
 A key limited to selected resources can `get` those by id but cannot `list`.

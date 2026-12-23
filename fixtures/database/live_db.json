@@ -1,14 +1,16 @@
 {
-  "live_metrics": {
+  "LiveMetrics": {
     "db_01HX0000000000000000000001": {
-      "state": "Live",
-      "metadata": {
-        "main": "DE",
-        "replicas": ["FR"]
+      "State": "Live",
+      "Metadata": {
+        "Main": "DE",
+        "Replicas": [
+          "FR"
+        ]
       }
     },
     "db_01HX0000000000000000000002": {
-      "state": "Offline"
+      "State": "Offline"
     }
   }
 }

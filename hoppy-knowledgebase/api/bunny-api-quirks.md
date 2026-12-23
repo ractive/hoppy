@@ -249,29 +249,27 @@ auto-managed Pull Zones backing Magic Containers fail with "pull zone ID is
 not valid". For Magic-Container-backed CDN endpoints, use a `CNAME` to the
 `b-cdn.net` hostname instead.
 
-## Database (libSQL): v2 create returns 500
+## Database (libSQL): v3, and what is left on v1 (checked live 2026-12-23)
 
-**Endpoint:** `POST /v2/databases`
-
-As of spec version `0.0.130` (2026-05-05), `POST /v2/databases` returns
-`{"error":"Internal error"}` (HTTP 500) for valid payloads, while
-`POST /v1/databases` works. hoppy defaults `db create` to v1 and exposes
-v2 only under `db v2 create` (with a stderr warning) so users can opt
-in once upstream fixes the issue.
-
-## Database (libSQL): slug-length footgun
-
-**Endpoint:** `POST /v1/databases`
-
-Long slugs cause an opaque `{"error":"Internal error"}` 500 — the API
-does not validate slug length and it leaks through to the storage layer.
-Live-measured against the real API on 2026-08-13 (test account,
-binary search): 16 chars creates fine; 17, 18, and 19 chars all 500.
-hoppy validates locally with `^[a-z][a-z0-9-]{0,15}$` (max 16 chars)
-before any HTTP call. The group ULID is always 26 chars, so a
-slug-length limit and a `<ulid>-<slug>` hostname-length limit are
-observationally identical from a single-group probe — either way, 16
-is the effective slug limit to encode.
+- v3 has no groups, fork, restore or version listing. The v1 endpoints still
+  answer and work on databases created through v3. v1 rejects scoped keys.
+- Every v3 database gets an unnamed group of its own. Deleting the database
+  deletes its group, also one created with a name through v1. The URL's first
+  label is the group ID without `group_`.
+- bunny allows **one database per group**: a second `POST /v1/databases` and
+  every `fork` (which lands in the source's group) answer 403 `You can only
+  have one database per namespace` (`max_namespace: 1`), on the test account.
+- Names: lowercase letters, digits and `-`, at most 16 characters; a leading
+  digit is fine and duplicates are allowed. v3 explains a bad name, v1 answers
+  500 `Internal error`.
+- `GET /v3/databases` needs `page`. `perPage` 0 and 1001 are accepted.
+- A missing permission is `detail: You are not allowed to perform this action`,
+  the text v1 uses (in `error`) for every scoped key. Scoped keys
+  with every `Database` permission get it for `/v3/config`, `/v3/config/limits`
+  and `/v3/databases/active_usage`: only the account key works there.
+  Minting a token takes `Database.Update`.
+- For a few seconds after creating a database or changing its regions, libSQL
+  requests answer 423 `Database temporarily locked, retry later`.
 
 ## Database (libSQL): URL preservation
 
@@ -283,30 +281,19 @@ that re-encodes. `hoppy db ping` only rewrites the scheme
 (`libsql://` → `https://`) and appends `/v2/pipeline`; everything
 else is preserved byte-for-byte.
 
-## Database (libSQL): live metrics use custom request headers
+## Database (libSQL): group live metrics use a custom request header
 
-**Endpoints:** `POST /v1/live/live_db`, `POST /v1/live/live_group`
+**Endpoint:** `POST /v1/live/live_group`
 
-The IDs to query are passed both in the JSON body *and* in a
-non-standard request header (`db-ids` or `group-ids`, comma-joined).
-The spec only documents the body; the header is the load-bearing
-input. hoppy's `DatabaseClient::live_metrics_db` /
-`live_metrics_group` set both.
+The IDs go both in the JSON body *and* in the non-standard `group-ids` request
+header, comma-joined. The header is the load-bearing input. v3's `live_db`
+takes only the body.
 
-## Database (libSQL): v1 `auth/invalidate` vs v2 `auth/revoke`
+## Database (libSQL): the optimal endpoints need a CDN server token
 
-Same semantics, different verb. v1 uses `auth/invalidate`; v2 uses
-`auth/revoke`. Both return `204 No Content` and take no body. hoppy
-keeps both verbs to make endpoint-to-doc lookups easy.
-
-## Database (libSQL): `optimal_single` may require `cdn_server_token`
-
-**Endpoint:** `GET /v1/config/optimal_single`
-
-The field bug report flagged this as requiring a `cdn_server_token`
-header. The spec security still lists only `Bearer | AccessKey`, so
-this might be a server-side residual check. Open question — verify
-with a live call when next testing.
+`GET /v3/config/optimal` and `optimal_single` require the `cdnServerToken` query
+parameter, the name of a CDN server (`(.*)-(.*)-(.*)`). `DE-1-1` answers 400
+`Missing Region`; a working value has not been found.
 
 ## Optimizer fields
 
@@ -397,7 +384,7 @@ configs for app ids that don't exist. Don't rely on it to catch typos.
   zone `Password`, library `ApiKey`. Never model them as a plain `String`
   without `null_to_empty_string`.
 - A blocked IP address and a missing permission give the identical 403.
-- Database v1 rejects every scoped key; the Storage API accepts only zone
+- Database v1 rejects every scoped key (v3 accepts them); the Storage API accepts only zone
   passwords; the Stream API accepts the scoped key itself.
 - Full table: [[research/openapi-drift-2026-12-22]].
 

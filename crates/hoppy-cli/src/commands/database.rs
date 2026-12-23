@@ -2,52 +2,44 @@ use std::io::{self, BufRead, Write};
 
 use crate::date;
 use anyhow::{Context as _, Result, bail};
+use bunny_net_api::database::DatabaseClient;
 use bunny_net_api::database::types::{
-    Authorization, CreateDatabaseGroupPayload, CreateDatabasePayload, CreateDatabaseV2Payload,
-    Database, Database2, DatabaseGroup, DatabaseV2PageInfo, ForkDatabasePayload,
-    GenerateTokenDatabaseGroupPayload, GenerateTokenDatabasePayload,
-    GenerateTokenDatabaseV2Payload, LimitsResponse, ListConfigResponse, ListDatabaseV2Response,
-    ListVersionsDatabasePayload, PingResult, Region, RestoreVersionDatabasePayload, StorageRegion,
-    UpdateDatabaseGroupPayload, UpdateDatabaseV2Payload,
+    Authorization, Config, CreateDatabase, Database, GenerateToken, Limits, PingResult, Region,
+    StorageRegion, UpdateDatabase,
+};
+use bunny_net_api::database::v1::{
+    CreateDatabaseGroupPayload, CreateDatabasePayload, DatabaseGroup, ForkDatabasePayload,
+    GenerateTokenDatabaseGroupPayload, ListVersionsDatabasePayload, RestoreVersionDatabasePayload,
+    UpdateDatabaseGroupPayload,
 };
 
 use crate::auth;
 use crate::cli::{
-    DbAction, DbConfigAction, DbGroupAction, DbTokenAction, DbV2Action, OutputFormat,
-    TokenAuthorization,
+    DbAction, DbConfigAction, DbGroupAction, DbTokenAction, OutputFormat, TokenAuthorization,
 };
-use crate::output;
+use crate::output::{self, PaginatedListJson};
 use crate::redact::{RedactConfig, placeholder};
 
-// Slug validation: lowercase letter start, then [a-z0-9-]{0,15}. Measured
-// live against the real API on 2026-08-13 (test account): a 16-char slug
-// creates fine; 17, 18, and 19 chars all return HTTP 500 "Internal error".
-// The real upstream limit is 16. The group ULID is always 26 chars, so a
-// slug-length limit and a `<ulid>-<slug>` hostname-length limit are
-// observationally identical from a single-group probe — we encode the
-// effective slug limit here either way. Adjust if upstream changes.
-const SLUG_MAX_LEN: usize = 16;
+/// Longest name the API takes.
+const NAME_MAX_LEN: usize = 16;
 
-fn validate_slug(slug: &str) -> Result<()> {
-    if slug.is_empty() {
-        bail!("slug must not be empty");
+/// Check a database name before the request: v1 (`db fork`, `db create
+/// --group`) answers a bad one with a bare "Internal error".
+fn validate_name(name: &str) -> Result<()> {
+    if name.is_empty() {
+        bail!("name must not be empty");
     }
-    if slug.len() > SLUG_MAX_LEN {
+    if name.len() > NAME_MAX_LEN {
         bail!(
-            "slug too long ({} chars; max {SLUG_MAX_LEN}). Bunny returns an upstream 500 \
-             \"Internal error\" on longer slugs.",
-            slug.len()
+            "name too long ({} characters, max {NAME_MAX_LEN})",
+            name.chars().count()
         );
     }
-    let bytes = slug.as_bytes();
-    let first = bytes[0];
-    if !first.is_ascii_lowercase() {
-        bail!("slug must start with a lowercase letter (a-z)");
-    }
-    for &b in &bytes[1..] {
-        if !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
-            bail!("slug may only contain lowercase letters, digits, and '-'");
-        }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        bail!("name may only contain lowercase letters, digits and '-'");
     }
     Ok(())
 }
@@ -90,10 +82,12 @@ struct DatabaseRow {
     id: String,
     #[tabled(rename = "Name")]
     name: String,
-    #[tabled(rename = "Group")]
-    group_name: String,
-    #[tabled(rename = "Version")]
-    version: String,
+    #[tabled(rename = "Storage")]
+    storage_region: String,
+    #[tabled(rename = "Primary")]
+    primary_regions: String,
+    #[tabled(rename = "Replicas")]
+    replicas_regions: String,
     #[tabled(rename = "Size")]
     current_size: String,
     #[tabled(rename = "URL")]
@@ -105,60 +99,11 @@ impl From<&Database> for DatabaseRow {
         Self {
             id: d.id.clone(),
             name: d.name.clone(),
-            group_name: d.group_name.clone(),
-            version: d.version.clone(),
-            current_size: d.current_size.clone(),
+            storage_region: d.storage_region.clone(),
+            primary_regions: d.primary_regions.join(","),
+            replicas_regions: d.replicas_regions.join(","),
+            current_size: format_bytes(d.current_size_bytes),
             url: d.url.clone(),
-        }
-    }
-}
-
-#[derive(serde::Serialize, tabled::Tabled)]
-struct DatabaseDetail {
-    #[tabled(rename = "ID")]
-    id: String,
-    #[tabled(rename = "Name")]
-    name: String,
-    #[tabled(rename = "URL")]
-    url: String,
-    #[tabled(rename = "Group ID")]
-    group_id: String,
-    #[tabled(rename = "Group")]
-    group_name: String,
-    #[tabled(rename = "Version")]
-    version: String,
-    #[tabled(rename = "Block Reads")]
-    block_reads: bool,
-    #[tabled(rename = "Block Writes")]
-    block_writes: bool,
-    #[tabled(rename = "Allow Attach")]
-    allow_attach: bool,
-    #[tabled(rename = "Is Schema")]
-    is_schema: bool,
-    #[tabled(rename = "Schema")]
-    schema: String,
-    #[tabled(rename = "Current Size")]
-    current_size: String,
-    #[tabled(rename = "Size Max")]
-    size_max: String,
-}
-
-impl From<&Database> for DatabaseDetail {
-    fn from(d: &Database) -> Self {
-        Self {
-            id: d.id.clone(),
-            name: d.name.clone(),
-            url: d.url.clone(),
-            group_id: d.group_id.clone(),
-            group_name: d.group_name.clone(),
-            version: d.version.clone(),
-            block_reads: d.block_reads,
-            block_writes: d.block_writes,
-            allow_attach: d.allow_attach,
-            is_schema: d.is_schema,
-            schema: d.schema.clone().unwrap_or_else(|| "-".to_owned()),
-            current_size: d.current_size.clone(),
-            size_max: d.size_max.clone(),
         }
     }
 }
@@ -231,35 +176,6 @@ impl From<&PingResult> for PingRow {
     }
 }
 
-#[derive(serde::Serialize, tabled::Tabled)]
-struct DatabaseV2Row {
-    #[tabled(rename = "ID")]
-    id: String,
-    #[tabled(rename = "Name")]
-    name: String,
-    #[tabled(rename = "Storage")]
-    storage_region: String,
-    #[tabled(rename = "Primary")]
-    primary_regions: String,
-    #[tabled(rename = "Replicas")]
-    replicas_regions: String,
-    #[tabled(rename = "Size")]
-    current_size: String,
-}
-
-impl From<&Database2> for DatabaseV2Row {
-    fn from(d: &Database2) -> Self {
-        Self {
-            id: d.id.clone(),
-            name: d.name.clone(),
-            storage_region: d.storage_region.clone(),
-            primary_regions: d.primary_regions.join(","),
-            replicas_regions: d.replicas_regions.join(","),
-            current_size: format_bytes(d.current_size_bytes),
-        }
-    }
-}
-
 fn format_bytes(bytes: u64) -> String {
     const GB: f64 = 1_073_741_824.0;
     const MB: f64 = 1_048_576.0;
@@ -323,6 +239,7 @@ impl From<&Region> for RegionRow {
 }
 
 #[derive(serde::Serialize, tabled::Tabled)]
+#[serde(rename_all = "PascalCase")]
 struct LimitsRow {
     #[tabled(rename = "Current Databases")]
     current_databases: u32,
@@ -330,8 +247,8 @@ struct LimitsRow {
     max_databases: u32,
 }
 
-impl From<&LimitsResponse> for LimitsRow {
-    fn from(l: &LimitsResponse) -> Self {
+impl From<&Limits> for LimitsRow {
+    fn from(l: &Limits) -> Self {
         Self {
             current_databases: l.current_databases,
             max_databases: l.max_databases,
@@ -386,53 +303,127 @@ pub async fn handle(
         reveal_secrets: redact_cfg.reveal_all,
     })?;
     match action {
-        DbAction::List { group_id } => {
-            let resp = client.list_databases(group_id.as_deref()).await?;
-            let rows: Vec<DatabaseRow> = resp.databases.iter().map(Into::into).collect();
-            output::print_data(&rows, format);
+        DbAction::List {
+            search,
+            page,
+            per_page,
+            all,
+        } => {
+            let (databases, current_page, total_items, has_more_items) = if *all {
+                let databases = client.list_all_databases(search.as_deref()).await?;
+                let total = databases.len() as i64;
+                (databases, 1, total, false)
+            } else {
+                let resp = client
+                    .list_databases(page.unwrap_or(1), *per_page, search.as_deref())
+                    .await?;
+                (
+                    resp.items,
+                    resp.current_page,
+                    resp.total_items,
+                    resp.has_more_items,
+                )
+            };
+            if let OutputFormat::Json = format {
+                let envelope = PaginatedListJson {
+                    items: &databases,
+                    current_page,
+                    total_items,
+                    has_more_items,
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&envelope)
+                        .context("failed to serialize to JSON")?
+                );
+            } else {
+                let rows: Vec<DatabaseRow> = databases.iter().map(Into::into).collect();
+                output::print_data(&rows, format);
+                if has_more_items {
+                    eprintln!(
+                        "Page {current_page}, {total_items} databases in total. \
+                         Use --page or --all for the rest."
+                    );
+                }
+            }
         }
         DbAction::Get { id } => {
-            let id = id.get();
-            let resp = client.get_database(id).await?;
-            let detail: DatabaseDetail = (&resp.database).into();
-            output::print_single(&detail, format);
+            let db = client.get_database(id.get()).await?;
+            print_database(&db, format, redact_cfg);
         }
-        DbAction::Create { slug, group } => {
-            validate_slug(slug)?;
-            let resp = client
-                .create_database(&CreateDatabasePayload::new(slug, group))
-                .await?;
-            let detail: DatabaseDetail = (&resp.database).into();
-            output::print_single(&detail, format);
+        DbAction::Create {
+            name,
+            storage_region,
+            primary_regions,
+            replicas_regions,
+            group,
+        } => {
+            validate_name(name)?;
+            let id = if let Some(group) = group {
+                client
+                    .create_database_in_group(&CreateDatabasePayload::new(name, group))
+                    .await?
+                    .database
+                    .id
+            } else {
+                let storage_region = storage_region
+                    .as_deref()
+                    .context("--storage-region is required")?;
+                client
+                    .create_database(&CreateDatabase::new(
+                        name,
+                        storage_region,
+                        primary_regions.clone(),
+                        replicas_regions.clone(),
+                    ))
+                    .await?
+            };
+            print_new_database(&client, &id, format, redact_cfg).await;
+        }
+        DbAction::Update {
+            id,
+            primary_regions,
+            replicas_regions,
+        } => {
+            if primary_regions.is_empty() && replicas_regions.is_empty() {
+                bail!(
+                    "at least one update flag is required \
+                     (--primary-region or --replicas-region)"
+                );
+            }
+            let body = UpdateDatabase {
+                primary_regions: (!primary_regions.is_empty()).then(|| primary_regions.clone()),
+                replicas_regions: (!replicas_regions.is_empty()).then(|| replicas_regions.clone()),
+            };
+            let db = client.update_database(id.get(), &body).await?;
+            print_database(&db, format, redact_cfg);
         }
         DbAction::Delete { id } => {
             let id = id.get();
             if !confirm_destructive(&format!("Delete database {id}?"), yes)? {
                 return Ok(());
             }
-            let resp = client.delete_database(id).await?;
+            let deleted = client.delete_database(id).await?;
             output::print_mutation_result(
                 format,
                 "delete",
                 "database",
-                serde_json::json!({ "Database": resp.database }),
-                &format!("Deleted database {}", resp.database),
+                serde_json::json!({ "Id": deleted }),
+                &format!("Deleted database {deleted}"),
             );
         }
         DbAction::Fork { id, target, date } => {
-            let id = id.get();
-            validate_slug(target)?;
+            validate_name(target)?;
             let resp = client
                 .fork_database(
-                    id,
+                    id.get(),
                     &ForkDatabasePayload {
                         slug: target.clone(),
                         date: date.clone(),
                     },
                 )
                 .await?;
-            let detail: DatabaseDetail = (&resp.database).into();
-            output::print_single(&detail, format);
+            print_new_database(&client, &resp.database.id, format, redact_cfg).await;
         }
         DbAction::Restore { id, version } => {
             let id = id.get();
@@ -485,7 +476,7 @@ pub async fn handle(
         }
         DbAction::Ping { id, token_file } => {
             let id = id.get();
-            let db = client.get_database(id).await?.database;
+            let db = client.get_database(id).await?;
             let token = if let Some(path) = token_file {
                 tokio::fs::read_to_string(path)
                     .await
@@ -494,10 +485,7 @@ pub async fn handle(
                     .to_owned()
             } else {
                 let mint = client
-                    .mint_database_token(
-                        id,
-                        &GenerateTokenDatabasePayload::new(Authorization::ReadOnly),
-                    )
+                    .generate_database_token(id, &GenerateToken::new(Authorization::ReadOnly))
                     .await
                     .context("auto-minting read-only ping token")?;
                 mint.token
@@ -517,28 +505,27 @@ pub async fn handle(
             let id = id.get();
             let from = date::normalise_datetime(from)?;
             let to = date::normalise_datetime(to)?;
-            let stats = client.get_database_statistics_v2(id, &from, &to).await?;
-            output::print_dynamic_pascal(&stats, format);
+            let stats = client.get_database_statistics(id, &from, &to).await?;
+            output::print_dynamic(&stats, format);
         }
         DbAction::Usage { id, from, to } => {
             let id = id.get();
             let from = date::normalise_datetime(from)?;
             let to = date::normalise_datetime(to)?;
-            let usage = client.get_database_usage_v2(id, &from, &to).await?;
-            output::print_dynamic_pascal(&usage, format);
+            let usage = client.get_database_usage(id, &from, &to).await?;
+            output::print_dynamic(&usage, format);
         }
         DbAction::ActiveUsage => {
-            let resp = client.get_active_usage_v2().await?;
-            output::print_dynamic_pascal(&resp, format);
+            let resp = client.get_active_usage().await?;
+            output::print_dynamic(&resp, format);
         }
         DbAction::Live { ids } => {
             if ids.is_empty() {
                 bail!("at least one --id is required");
             }
-            let resp = client.live_metrics_db(ids).await?;
-            output::print_dynamic_pascal(&resp, format);
+            let resp = client.live_metrics(ids).await?;
+            output::print_dynamic(&resp, format);
         }
-        DbAction::V2 { action } => handle_v2(&client, action, format, yes).await?,
         DbAction::Group { action } => {
             handle_group(&client, action, format, yes, redact_cfg).await?;
         }
@@ -548,148 +535,36 @@ pub async fn handle(
     Ok(())
 }
 
-async fn handle_v2(
-    client: &bunny_net_api::database::DatabaseClient,
-    action: &DbV2Action,
+fn print_database(db: &Database, format: OutputFormat, redact_cfg: &RedactConfig) {
+    output::print_single_vertical_with_cmd(db, format, redact_cfg, None);
+}
+
+/// Show a database that was just created. The API returns little more than its
+/// ID, and a scoped key may be allowed to create but not to read: the database
+/// exists either way, so a failed read is a warning, not an error.
+async fn print_new_database(
+    client: &DatabaseClient,
+    id: &str,
     format: OutputFormat,
-    yes: bool,
-) -> Result<()> {
-    match action {
-        DbV2Action::List {
-            page,
-            per_page,
-            search,
-            all,
-        } => {
-            if *all {
-                const AUTO_PER_PAGE: u32 = 1000;
-                let mut current_page: u32 = 1;
-                let mut accumulated: Vec<Database2> = Vec::new();
-                loop {
-                    let resp = client
-                        .list_databases_v2(current_page, Some(AUTO_PER_PAGE), search.as_deref())
-                        .await?;
-                    let has_more = resp.page_info.has_more_items;
-                    if let OutputFormat::Json = format {
-                        accumulated.extend(resp.databases);
-                    } else {
-                        let rows: Vec<DatabaseV2Row> =
-                            resp.databases.iter().map(Into::into).collect();
-                        output::print_data(&rows, format);
-                    }
-                    if !has_more {
-                        break;
-                    }
-                    current_page += 1;
-                }
-                if let OutputFormat::Json = format {
-                    let total_items = accumulated.len() as i64;
-                    let combined = ListDatabaseV2Response {
-                        databases: accumulated,
-                        page_info: DatabaseV2PageInfo {
-                            current_page: current_page as i64,
-                            total_items,
-                            has_more_items: false,
-                        },
-                    };
-                    output::print_dynamic_pascal(&combined, format);
-                }
-            } else {
-                let resp = client
-                    .list_databases_v2(page.unwrap_or(1), *per_page, search.as_deref())
-                    .await?;
-                match format {
-                    OutputFormat::Json => output::print_dynamic_pascal(&resp, format),
-                    OutputFormat::Table | OutputFormat::Text => {
-                        let rows: Vec<DatabaseV2Row> =
-                            resp.databases.iter().map(Into::into).collect();
-                        output::print_data(&rows, format);
-                        let p = &resp.page_info;
-                        eprintln!(
-                            "page {} • {} total • {}",
-                            p.current_page,
-                            p.total_items,
-                            if p.has_more_items {
-                                "more pages available"
-                            } else {
-                                "no more pages"
-                            }
-                        );
-                    }
-                }
-            }
-        }
-        DbV2Action::Get { id } => {
-            let id = id.get();
-            let resp = client.get_database_v2(id).await?;
-            output::print_dynamic_pascal(&resp, format);
-        }
-        DbV2Action::Create {
-            name,
-            storage_region,
-            primary_regions,
-            replicas_regions,
-        } => {
-            eprintln!(
-                "warning: bunny.net Database v2 create is known to return 500 \
-                 \"Internal error\" upstream as of 2026-05-05; if this fails, use \
-                 `hoppy db create` (v1) instead."
-            );
-            let body = CreateDatabaseV2Payload::new(
-                name,
-                storage_region,
-                primary_regions.clone(),
-                replicas_regions.clone(),
-            );
-            let resp = client.create_database_v2(&body).await?;
+    redact_cfg: &RedactConfig,
+) {
+    match client.get_database(id).await {
+        Ok(db) => print_database(&db, format, redact_cfg),
+        Err(e) => {
+            eprintln!("warning: created the database but could not read it back ({e:#})");
             output::print_mutation_result(
                 format,
                 "create",
-                "database-v2",
-                serde_json::json!({ "DbId": resp.db_id }),
-                &format!("Created database (v2) {}", resp.db_id),
-            );
-        }
-        DbV2Action::Update {
-            id,
-            primary_regions,
-            replicas_regions,
-        } => {
-            let id = id.get();
-            if primary_regions.is_empty() && replicas_regions.is_empty() {
-                bail!(
-                    "at least one update flag is required \
-                     (--primary-region or --replicas-region)"
-                );
-            }
-            let body = UpdateDatabaseV2Payload {
-                primary_regions: (!primary_regions.is_empty()).then(|| primary_regions.clone()),
-                replicas_regions: (!replicas_regions.is_empty()).then(|| replicas_regions.clone()),
-            };
-            let resp = client.update_database_v2(id, &body).await?;
-            let row: DatabaseV2Row = (&resp.database).into();
-            output::print_single(&row, format);
-        }
-        DbV2Action::Delete { id } => {
-            let id = id.get();
-            if !confirm_destructive(&format!("Delete database {id} (v2)?"), yes)? {
-                return Ok(());
-            }
-            let resp = client.delete_database_v2(id).await?;
-            output::print_mutation_result(
-                format,
-                "delete",
-                "database-v2",
-                serde_json::json!({ "DbId": resp.db_id }),
-                &format!("Deleted database (v2) {}", resp.db_id),
+                "database",
+                serde_json::json!({ "Id": id }),
+                &format!("Created database {id}"),
             );
         }
     }
-    Ok(())
 }
 
 async fn handle_group(
-    client: &bunny_net_api::database::DatabaseClient,
+    client: &DatabaseClient,
     action: &DbGroupAction,
     format: OutputFormat,
     yes: bool,
@@ -809,7 +684,8 @@ async fn handle_group(
                 bail!("at least one --id is required");
             }
             let resp = client.live_metrics_group(ids).await?;
-            output::print_dynamic_pascal(&resp, format);
+            let value = live_groups_json(serde_json::to_value(&resp)?);
+            output::print_dynamic(&value, format);
         }
         DbGroupAction::GenerateKeys {
             id,
@@ -845,8 +721,18 @@ async fn handle_group(
     Ok(())
 }
 
+/// The v1 answer with PascalCase keys, like `db live`. The group IDs are keys
+/// too and must stay as they are.
+fn live_groups_json(mut resp: serde_json::Value) -> serde_json::Value {
+    let mut groups = resp["live_metrics"].take();
+    if let Some(map) = groups.as_object_mut() {
+        map.values_mut().for_each(output::pascalize_keys);
+    }
+    serde_json::json!({ "LiveMetrics": groups })
+}
+
 async fn handle_token(
-    client: &bunny_net_api::database::DatabaseClient,
+    client: &DatabaseClient,
     action: &DbTokenAction,
     format: OutputFormat,
     redact_cfg: &RedactConfig,
@@ -857,11 +743,11 @@ async fn handle_token(
             authorization,
             expires_at,
         } => {
-            let mut body = GenerateTokenDatabasePayload::new((*authorization).into());
+            let mut body = GenerateToken::new((*authorization).into());
             if let Some(ts) = expires_at {
                 body.expires_at = Some(ts.clone());
             }
-            let resp = client.mint_database_token(db_id, &body).await?;
+            let resp = client.generate_database_token(db_id, &body).await?;
             print_minted_token(
                 &resp.token,
                 *authorization,
@@ -871,41 +757,13 @@ async fn handle_token(
             );
         }
         DbTokenAction::Invalidate { db_id } => {
-            client.invalidate_database_keys(db_id).await?;
+            client.revoke_database_tokens(db_id).await?;
             output::print_mutation_result(
                 format,
                 "invalidate-keys",
                 "database-token",
                 serde_json::json!({ "DbId": db_id }),
                 &format!("Invalidated all keys for database {db_id}"),
-            );
-        }
-        DbTokenAction::GenerateV2 {
-            db_id,
-            authorization,
-            expires_at,
-        } => {
-            let mut body = GenerateTokenDatabaseV2Payload::new((*authorization).into());
-            if let Some(ts) = expires_at {
-                body.expires_at = Some(ts.clone());
-            }
-            let resp = client.mint_database_token_v2(db_id, &body).await?;
-            print_minted_token(
-                &resp.token,
-                *authorization,
-                resp.expires_at.as_deref(),
-                format,
-                redact_cfg,
-            );
-        }
-        DbTokenAction::RevokeV2 { db_id } => {
-            client.revoke_database_token_v2(db_id).await?;
-            output::print_mutation_result(
-                format,
-                "revoke",
-                "database-token-v2",
-                serde_json::json!({ "DbId": db_id }),
-                &format!("Revoked v2 token(s) for database {db_id}"),
             );
         }
     }
@@ -943,7 +801,7 @@ fn print_minted_token(
 }
 
 async fn handle_config(
-    client: &bunny_net_api::database::DatabaseClient,
+    client: &DatabaseClient,
     action: &DbConfigAction,
     format: OutputFormat,
 ) -> Result<()> {
@@ -977,7 +835,7 @@ async fn handle_config(
     Ok(())
 }
 
-fn render_config_show(resp: &ListConfigResponse, format: OutputFormat) -> Result<()> {
+fn render_config_show(resp: &Config, format: OutputFormat) -> Result<()> {
     match format {
         OutputFormat::Json => {
             println!(
@@ -1026,49 +884,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slug_accepts_short_lowercase() {
-        assert!(validate_slug("a").is_ok());
-        assert!(validate_slug("my-app").is_ok());
-        assert!(validate_slug("wa-admin-prod").is_ok());
+    fn name_follows_the_api_rules() {
+        // Checked live 2026-12-23: 16 characters and a leading digit are fine.
+        for ok in ["a", "my-app", "1hoppy-test", "abcdefghijklmnop"] {
+            assert!(validate_name(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "abcdefghijklmnopq", "Foo", "my_app", "my app", "bücher"] {
+            assert!(validate_name(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
-    fn slug_rejects_long() {
-        // 25 chars — failed in the field report
-        assert!(validate_slug("wardrobe-assistants-admin").is_err());
-    }
-
-    #[test]
-    fn slug_accepts_boundary_16_chars() {
-        // Measured live 2026-08-13: 16 chars creates fine.
-        assert!(validate_slug("abcdefghijklmnop").is_ok());
-        assert_eq!("abcdefghijklmnop".len(), 16);
-    }
-
-    #[test]
-    fn slug_rejects_boundary_17_chars() {
-        // Measured live 2026-08-13: 17 chars returns upstream HTTP 500.
-        assert!(validate_slug("abcdefghijklmnopq").is_err());
-        assert_eq!("abcdefghijklmnopq".len(), 17);
-    }
-
-    #[test]
-    fn slug_rejects_uppercase() {
-        assert!(validate_slug("Foo").is_err());
-    }
-
-    #[test]
-    fn slug_rejects_leading_digit() {
-        assert!(validate_slug("1foo").is_err());
-    }
-
-    #[test]
-    fn slug_rejects_underscore() {
-        assert!(validate_slug("my_app").is_err());
-    }
-
-    #[test]
-    fn slug_rejects_empty() {
-        assert!(validate_slug("").is_err());
+    fn live_groups_keep_their_ids() {
+        let v = live_groups_json(serde_json::json!({
+            "live_metrics": {
+                "group_01HX": {"state": "Live", "metadata": {"main": "DE", "replicas": []}}
+            }
+        }));
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "LiveMetrics": {
+                    "group_01HX": {"State": "Live", "Metadata": {"Main": "DE", "Replicas": []}}
+                }
+            })
+        );
     }
 }

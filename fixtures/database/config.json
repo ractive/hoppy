@@ -1,47 +1,47 @@
 {
-  "storage_region_available": [
+  "StorageRegionAvailable": [
     {
-      "id": "eu-west-1",
-      "name": "Europe West",
-      "group": "EU"
+      "Id": "eu-west-1",
+      "Name": "Europe West",
+      "Group": "EU"
     },
     {
-      "id": "us-east-1",
-      "name": "US East",
-      "group": "NA"
+      "Id": "us-east-1",
+      "Name": "US East",
+      "Group": "NA"
     }
   ],
-  "primary_regions": [
+  "PrimaryRegions": [
     {
-      "id": "DE",
-      "name": "Frankfurt",
-      "latitude": 50.1,
-      "longitude": 8.7,
-      "group": "EU",
-      "country": {
-        "alpha2": "DE"
+      "Id": "DE",
+      "Name": "Frankfurt",
+      "Latitude": 50.1,
+      "Longitude": 8.7,
+      "Group": "EU",
+      "Country": {
+        "Alpha2": "DE"
       }
     },
     {
-      "id": "FR",
-      "name": "Paris",
-      "latitude": 48.8,
-      "longitude": 2.3,
-      "group": "EU",
-      "country": {
-        "alpha2": "FR"
+      "Id": "FR",
+      "Name": "Paris",
+      "Latitude": 48.8,
+      "Longitude": 2.3,
+      "Group": "EU",
+      "Country": {
+        "Alpha2": "FR"
       }
     }
   ],
-  "replica_regions": [
+  "ReplicaRegions": [
     {
-      "id": "UK",
-      "name": "London",
-      "latitude": 51.5,
-      "longitude": -0.1,
-      "group": "EU",
-      "country": {
-        "alpha2": "GB"
+      "Id": "UK",
+      "Name": "London",
+      "Latitude": 51.5,
+      "Longitude": -0.1,
+      "Group": "EU",
+      "Country": {
+        "Alpha2": "GB"
       }
     }
   ]

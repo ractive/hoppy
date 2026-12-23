@@ -1,0 +1,13 @@
+{
+  "live_metrics": {
+    "group_01HX0000000000000000000001": {
+      "state": "Live",
+      "metadata": {
+        "main": "DE",
+        "replicas": [
+          "FR"
+        ]
+      }
+    }
+  }
+}

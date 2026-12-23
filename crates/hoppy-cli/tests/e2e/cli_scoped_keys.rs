@@ -643,17 +643,29 @@ async fn storage_reads_fall_back_to_the_read_only_password() {
 }
 
 #[tokio::test]
-async fn database_v1_rejection_points_at_v2() {
+async fn database_tips_tell_v1_from_a_missing_permission() {
     let server = MockServer::start().await;
+    let detail = "You are not allowed to perform this action";
     mock(
         &server,
         "GET",
-        "/v1/databases",
-        ResponseTemplate::new(403)
-            .set_body_json(json!({"error": "You are not allowed to perform this action"})),
+        "/v1/groups",
+        ResponseTemplate::new(403).set_body_json(json!({"error": detail})),
     )
     .await;
+    mock(
+        &server,
+        "GET",
+        "/v3/databases",
+        ResponseTemplate::new(403).set_body_json(json!({
+            "type": "about:blank", "title": "Forbidden", "status": 403, "detail": detail
+        })),
+    )
+    .await;
+    let (ok, _, stderr) = run(&mut scoped_cmd(&server), &["db", "group", "list"]);
+    assert!(!ok);
+    assert!(stderr.contains("rejects scoped keys"), "{stderr}");
     let (ok, _, stderr) = run(&mut scoped_cmd(&server), &["db", "list"]);
     assert!(!ok);
-    assert!(stderr.contains("hoppy db v2"), "{stderr}");
+    assert!(stderr.contains("`Database` permission"), "{stderr}");
 }

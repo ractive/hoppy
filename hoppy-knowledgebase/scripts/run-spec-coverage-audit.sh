@@ -40,9 +40,9 @@ stream-video|Stream video — create payload|specs/stream.json|CreateVideoModel|
 shield-zone|Shield zone — read shape|specs/shield.json|ShieldZoneResponse|crates/bunny-net-api/src/shield/types.rs|ShieldZoneResponse
 shield-zone|Shield zone — update payload|specs/shield.json|UpdateShieldZoneRequest|crates/bunny-net-api/src/shield/types.rs|UpdateShieldZoneRequest
 shield-zone|Shield zone — create payload|specs/shield.json|CreateShieldZoneRequest|crates/bunny-net-api/src/shield/types.rs|CreateShieldZoneRequest
-database|Database (V2) — read shape|specs/database.json|Database|crates/bunny-net-api/src/database/types.rs|Database
-database|Database (V2) — create payload|specs/database.json|CreateDatabaseV2Payload|crates/bunny-net-api/src/database/types.rs|CreateDatabasePayload
-database|Database (V2) — update payload|specs/database.json|UpdateDatabaseV2Payload|crates/bunny-net-api/src/database/types.rs|UpdateDatabaseGroupPayload
+database|Database (v3) — read shape|specs/database.json|DatabaseV3|crates/bunny-net-api/src/database/types.rs|Database
+database|Database (v3) — create payload|specs/database.json|CreateDatabaseV3Payload|crates/bunny-net-api/src/database/types.rs|CreateDatabase
+database|Database (v3) — update payload|specs/database.json|UpdateDatabaseV3Payload|crates/bunny-net-api/src/database/types.rs|UpdateDatabase
 storage-object|Storage object (data plane)|specs/storage.json|StorageObject|crates/bunny-net-api/src/storage/types.rs|StorageObject
 EOF
 )

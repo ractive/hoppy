@@ -1,22 +1,56 @@
 ---
-source: tests/e2e/cli_database.rs
-expression: "String::from_utf8_lossy(&output.stdout)"
+source: crates/hoppy-cli/tests/e2e/cli_database.rs
+expression: run.stdout
 ---
-[
-  {
-    "id": "db_01HX0000000000000000000001",
-    "name": "my-app",
-    "group_name": "EU",
-    "version": "0.24.30",
-    "current_size": "16384",
-    "url": "libsql://group_01-my-app.lite.bunnydb.net/"
-  },
-  {
-    "id": "db_01HX0000000000000000000002",
-    "name": "my-app-staging",
-    "group_name": "EU",
-    "version": "0.24.30",
-    "current_size": "8192",
-    "url": "libsql://group_01-my-app-staging.lite.bunnydb.net/"
-  }
-]
+{
+  "Items": [
+    {
+      "Id": "db_01HX0000000000000000000001",
+      "Name": "my-app",
+      "Url": "libsql://01HX0000000000000000000001-my-app.lite.bunnydb.net/",
+      "BlockReads": false,
+      "BlockWrites": false,
+      "SizeMaxBytes": 1024000000,
+      "CurrentSizeBytes": 16384,
+      "StorageRegion": "eu-west-1",
+      "PrimaryRegions": [
+        "DE"
+      ],
+      "ReplicasRegions": [
+        "UK"
+      ]
+    },
+    {
+      "Id": "db_01HX0000000000000000000002",
+      "Name": "my-app-staging",
+      "Url": "libsql://01HX0000000000000000000002-my-app-staging.lite.bunnydb.net/",
+      "BlockReads": false,
+      "BlockWrites": false,
+      "SizeMaxBytes": 1024000000,
+      "CurrentSizeBytes": 0,
+      "StorageRegion": "eu-west-1",
+      "PrimaryRegions": [
+        "DE"
+      ],
+      "ReplicasRegions": []
+    },
+    {
+      "Id": "db_01HX0000000000000000000003",
+      "Name": "us-app",
+      "Url": "libsql://01HX0000000000000000000003-us-app.lite.bunnydb.net/",
+      "BlockReads": false,
+      "BlockWrites": false,
+      "SizeMaxBytes": 1024000000,
+      "CurrentSizeBytes": 12582912,
+      "StorageRegion": "us-east-1",
+      "PrimaryRegions": [
+        "NY",
+        "LA"
+      ],
+      "ReplicasRegions": []
+    }
+  ],
+  "CurrentPage": 1,
+  "TotalItems": 3,
+  "HasMoreItems": false
+}

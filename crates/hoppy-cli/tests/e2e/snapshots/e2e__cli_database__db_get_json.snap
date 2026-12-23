@@ -1,19 +1,20 @@
 ---
-source: tests/e2e/cli_database.rs
-expression: "String::from_utf8_lossy(&output.stdout)"
+source: crates/hoppy-cli/tests/e2e/cli_database.rs
+expression: run.stdout
 ---
 {
-  "id": "db_01HX0000000000000000000001",
-  "name": "my-app",
-  "url": "libsql://group_01-my-app.lite.bunnydb.net/",
-  "group_id": "group_01HX0000000000000000000001",
-  "group_name": "EU",
-  "version": "0.24.30",
-  "block_reads": false,
-  "block_writes": false,
-  "allow_attach": false,
-  "is_schema": false,
-  "schema": "-",
-  "current_size": "16384",
-  "size_max": "10737418240"
+  "Id": "db_01HX0000000000000000000001",
+  "Name": "my-app",
+  "Url": "libsql://01HX0000000000000000000001-my-app.lite.bunnydb.net/",
+  "BlockReads": false,
+  "BlockWrites": false,
+  "SizeMaxBytes": 1024000000,
+  "CurrentSizeBytes": 16384,
+  "StorageRegion": "eu-west-1",
+  "PrimaryRegions": [
+    "DE"
+  ],
+  "ReplicasRegions": [
+    "UK"
+  ]
 }

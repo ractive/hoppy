@@ -2,9 +2,10 @@
 title: db list --format json drops group_id
 type: backlog
 date: 2026-11-19
-status: open
+status: resolved
 priority: low
 origin: dogfooding-2026-11-19
+resolved-in: iter-93
 ---
 
 # `hoppy db list --format json` has no `group_id`
@@ -29,3 +30,9 @@ database.
 Keep `group_id` in the list's model (it looks dropped on the way through the
 serde struct) and print it in JSON. In the table, show the group's ID when its
 name is empty.
+
+## Resolution (iter-93)
+
+Obsolete: the v3 API does not return the group. The URL still shows it: its
+first label is the group ID without `group_`. New databases get a group of
+their own, so "which groups are taken" no longer comes up when adding one.
