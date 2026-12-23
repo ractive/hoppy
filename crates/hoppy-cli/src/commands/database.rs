@@ -29,17 +29,17 @@ fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() {
         bail!("name must not be empty");
     }
-    if name.len() > NAME_MAX_LEN {
-        bail!(
-            "name too long ({} characters, max {NAME_MAX_LEN})",
-            name.chars().count()
-        );
-    }
     if !name
         .bytes()
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
         bail!("name may only contain lowercase letters, digits and '-'");
+    }
+    if name.len() > NAME_MAX_LEN {
+        bail!(
+            "name too long ({} characters, max {NAME_MAX_LEN})",
+            name.len()
+        );
     }
     Ok(())
 }
@@ -340,10 +340,10 @@ pub async fn handle(
                 let rows: Vec<DatabaseRow> = databases.iter().map(Into::into).collect();
                 output::print_data(&rows, format);
                 if has_more_items {
-                    eprintln!(
-                        "Page {current_page}, {total_items} databases in total. \
-                         Use --page or --all for the rest."
-                    );
+                    output::hints::tip(&format!(
+                        "this is page {current_page} of {total_items} databases in total; \
+                         --page or --all shows the rest"
+                    ));
                 }
             }
         }
@@ -892,6 +892,9 @@ mod tests {
         for bad in ["", "abcdefghijklmnopq", "Foo", "my_app", "my app", "bücher"] {
             assert!(validate_name(bad).is_err(), "{bad}");
         }
+        // 16 characters but 17 bytes: the problem is the letter, not the length.
+        let err = validate_name("aaaaaaaaaaaaaaaü").unwrap_err().to_string();
+        assert!(err.contains("lowercase"), "{err}");
     }
 
     #[test]

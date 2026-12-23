@@ -137,7 +137,8 @@ fn explain_scoped_key_error(error: &str) -> Option<&'static str> {
         return Some(
             "BUNNY_API_KEY is a scoped key without the `Database` permission or the database \
              this needs, or one that does not allow this IP address. Listing and creating \
-             need access to all databases. `db config` and `db active-usage` work only with \
+             need access to all databases. `db config`, `db active-usage`, `db group`, \
+             `db fork`, `db restore`, `db versions` and `db create --group` work only with \
              the account API key",
         );
     }

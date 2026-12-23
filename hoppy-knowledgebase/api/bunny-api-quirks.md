@@ -254,8 +254,8 @@ not valid". For Magic-Container-backed CDN endpoints, use a `CNAME` to the
 - v3 has no groups, fork, restore or version listing. The v1 endpoints still
   answer and work on databases created through v3. v1 rejects scoped keys.
 - Every v3 database gets an unnamed group of its own. Deleting the database
-  deletes its group, also one created with a name through v1. The URL's first
-  label is the group ID without `group_`.
+  deletes its group, also one created with a name through v1. The group ID is
+  `group_` plus the 26 characters before the first `-` in the URL's host name.
 - bunny allows **one database per group**: a second `POST /v1/databases` and
   every `fork` (which lands in the source's group) answer 403 `You can only
   have one database per namespace` (`max_namespace: 1`), on the test account.

@@ -33,6 +33,6 @@ name is empty.
 
 ## Resolution (iter-93)
 
-Obsolete: the v3 API does not return the group. The URL still shows it: its
-first label is the group ID without `group_`. New databases get a group of
+Obsolete: the v3 API does not return the group. The URL still shows it: the
+group ID is `group_` plus the 26 characters before the first `-` in the host name. New databases get a group of
 their own, so "which groups are taken" no longer comes up when adding one.

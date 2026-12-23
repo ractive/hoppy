@@ -213,8 +213,9 @@ characters.
 `db group`, `db fork`, `db restore`, `db versions` and `db create --group` use
 bunny's v1 database API, because its current API (v3) has no replacement. bunny
 no longer documents v1, so these may stop working, and they need the account API
-key. `db create` puts each database in a group of its own; the first part of the
-database's URL is that group's ID without `group_`.
+key. `db create` puts each database in a group of its own; the
+database's URL shows which one: `libsql://01HX…-my-app.lite.bunnydb.net/` is in
+`group_01HX…` (the 26 characters before the first `-`).
 
 ## Account & Billing
 

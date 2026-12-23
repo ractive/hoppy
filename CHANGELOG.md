@@ -14,8 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `--format json` output has the names v3 uses: `Id`, `Url`, `StorageRegion`,
     … instead of `id`, `url`, …. This covers `list`, `get`, `create`, `fork`
     and `config`. `list` prints one page inside `Items`, like the other list
-    commands; `--all` gets every page. `config limits --format text` changes
-    its keys the same way.
+    commands; `--all` gets every page.
+  - `--format text` output changes too: `get`, `create`, `fork` and
+    `config limits` have the new names as keys, and the columns of `list` are ID,
+    name, storage region, primary regions, replica regions, size and URL.
+  - `db statistics --format json` spells the latency percentiles as bunny does
+    (`average`, `p50` instead of `Average`, `P50`), adds a `Unit` to each
+    chart, and has no `Diff`.
   - Databases no longer show their group, engine version, `allow_attach` and
     schema fields: v3 does not return them. `db list --group-id` is gone.
   - `db v2 …` is gone. Use `db list/get/create/update/delete`.
@@ -37,7 +42,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `restore`, `versions` and `create --group` still use v1, which rejects them
   and has no replacement in v3. `db config` and `active-usage` take only the
   account key.
-
 - `bunny-net-api` library: `recording::set_no_redact(bool)` turns off
   fixture redaction for the process without setting `HOPPY_NO_REDACT`.
   `hoppy --no-redact` now uses it instead of an `unsafe` `set_var`.
@@ -65,7 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `script` errors include the HTTP status and bunny.net's error key.
 - `db live` and `db group live` print the IDs unchanged in JSON. They used to
   turn `db_01HX…` into `Db01HX…`.
-- `db` errors show bunny.net's explanation instead of a JSON document.
+- `db` errors from the v3 API show bunny.net's explanation instead of a JSON
+  document.
 - `stream video upload --resumable` no longer leaves an empty video behind
   when the library's API key cannot be read.
 

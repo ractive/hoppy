@@ -668,4 +668,30 @@ async fn database_tips_tell_v1_from_a_missing_permission() {
     let (ok, _, stderr) = run(&mut scoped_cmd(&server), &["db", "list"]);
     assert!(!ok);
     assert!(stderr.contains("`Database` permission"), "{stderr}");
+
+    // `db group create` reads the regions from v3 before it gets to v1.
+    mock(
+        &server,
+        "GET",
+        "/v3/config",
+        ResponseTemplate::new(403).set_body_json(json!({"title": "Forbidden", "detail": detail})),
+    )
+    .await;
+    let args = [
+        "db",
+        "group",
+        "create",
+        "--display-name",
+        "EU",
+        "--storage-region",
+        "eu-west-1",
+        "--primary-region",
+        "DE",
+    ];
+    let (ok, _, stderr) = run(&mut scoped_cmd(&server), &args);
+    assert!(!ok);
+    assert!(
+        stderr.contains("`db group`") && stderr.contains("only with the account API key"),
+        "{stderr}"
+    );
 }

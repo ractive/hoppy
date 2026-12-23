@@ -298,12 +298,11 @@ Available on every command (`global = true` in clap), not repeated per-subcomman
 
 ## `db`
 
-`list`, `get`, `create`, `delete`, `fork`, `restore`, `versions`, `ping`, `statistics`, `usage`, `active-usage`, `live`, `v2` (subgroup), `group`, `token`, `config`
+`list`, `get`, `create`, `update`, `delete`, `fork`, `restore`, `versions`, `ping`, `statistics`, `usage`, `active-usage`, `live`, `group`, `token`, `config`
 
 - `group list|get|create|update|delete|stats|usage|live|generate-keys|invalidate-keys`
-- `token mint|invalidate|generate-v2|revoke-v2`
+- `token mint|invalidate`
 - `config show|limits|optimal|optimal-single`
-- `v2 list|get|create|update|delete`
 
 ## `logs`
 

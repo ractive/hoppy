@@ -102,7 +102,7 @@ async fn db_list_forwards_paging_and_search() {
         .and(query_param("perPage", "3"))
         .and(query_param("search", "app"))
         .respond_with(ResponseTemplate::new(200).set_body_json(body))
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
     let run = db(
@@ -129,6 +129,23 @@ async fn db_list_forwards_paging_and_search() {
         "stderr: {}",
         run.stderr
     );
+
+    let quiet = db(
+        &server.uri(),
+        "table",
+        &[
+            "list",
+            "--page",
+            "2",
+            "--per-page",
+            "3",
+            "--search",
+            "app",
+            "--quiet",
+        ],
+    );
+    assert!(quiet.ok && quiet.stdout.contains("my-app-staging"));
+    assert!(quiet.stderr.is_empty(), "stderr: {}", quiet.stderr);
 }
 
 #[tokio::test]
