@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `storage-zone get` and `stream library get` no longer fail when bunny.net
   withholds a password or API key from a scoped key.
 - API errors sent with camelCase keys are shown instead of an empty message.
+- `script` errors include the HTTP status and bunny.net's error key.
 - `stream video upload --resumable` no longer leaves an empty video behind
   when the library's API key cannot be read.
 

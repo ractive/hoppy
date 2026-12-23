@@ -64,9 +64,62 @@ pub fn get_api_key() -> Result<String> {
 /// else.
 pub fn scoped_key_tip(error: &str) -> Option<&'static str> {
     let key = env::var("BUNNY_API_KEY").ok()?;
-    is_scoped_api_key(&key)
-        .then(|| explain_scoped_key_error(error))
-        .flatten()
+    if !is_scoped_api_key(&key) {
+        return None;
+    }
+    match credential_used(error, get_stream_key().is_some()) {
+        Credential::Account => explain_scoped_key_error(error),
+        Credential::Storage => (get_storage_key().is_some() && is_auth_error(error)).then_some(
+            "the Storage API rejected BUNNY_STORAGE_KEY, not BUNNY_API_KEY; it must be the \
+             password of this storage zone",
+        ),
+        Credential::Stream => (get_stream_key().is_some() && is_auth_error(error)).then_some(
+            "the Stream API rejected BUNNY_STREAM_KEY, not BUNNY_API_KEY; it must be the \
+             API key of this library",
+        ),
+    }
+}
+
+/// The credential a failed request was sent with.
+#[derive(Debug, PartialEq, Eq)]
+enum Credential {
+    /// `BUNNY_API_KEY`
+    Account,
+    /// A storage zone password
+    Storage,
+    /// A video library's own key
+    Stream,
+}
+
+/// Tell from the error text which credential the failed request used.
+///
+/// The Storage API only takes zone passwords and resumable (TUS) uploads only
+/// the library's own key. Other Stream API calls send the scoped key itself
+/// unless `BUNNY_STREAM_KEY` is set.
+fn credential_used(error: &str, stream_key_set: bool) -> Credential {
+    if error.contains("Storage API ") {
+        Credential::Storage
+    } else if error.contains("TUS ") || (stream_key_set && error.contains("Stream API ")) {
+        Credential::Stream
+    } else {
+        Credential::Account
+    }
+}
+
+/// Whether the error text reports a 401 or 403.
+fn is_auth_error(error: &str) -> bool {
+    [
+        "authentication.failed",
+        "Authorization has been denied",
+        "HTTP 401",
+        "HTTP 403",
+        "status 401",
+        "status 403",
+        "error 401",
+        "error 403",
+    ]
+    .iter()
+    .any(|needle| error.contains(needle))
 }
 
 fn explain_scoped_key_error(error: &str) -> Option<&'static str> {
@@ -90,16 +143,7 @@ fn explain_scoped_key_error(error: &str) -> Option<&'static str> {
              new one",
         );
     }
-    if has(&[
-        "authentication.failed",
-        "Authorization has been denied",
-        "HTTP 401",
-        "HTTP 403",
-        "status 401",
-        "status 403",
-        "error 401",
-        "error 403",
-    ]) {
+    if is_auth_error(error) {
         return Some(
             "BUNNY_API_KEY is a scoped key. It may be expired, deleted or not allowed from \
              this IP address, or this endpoint may not accept scoped keys; the account API \
@@ -304,6 +348,25 @@ pub fn get_stream_key() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::explain_scoped_key_error as explain;
+    use super::{Credential, credential_used};
+
+    #[test]
+    fn errors_are_attributed_to_the_credential_that_was_sent() {
+        let storage = "Storage API error 401: Unauthorized";
+        let stream = "Stream API returned HTTP 401 Unauthorized: ";
+        let tus = "TUS create failed (HTTP 401 Unauthorized): ";
+        let core = "bunny.net API error 401 (authentication.failed): no";
+        for stream_key_set in [true, false] {
+            assert_eq!(
+                credential_used(storage, stream_key_set),
+                Credential::Storage
+            );
+            assert_eq!(credential_used(tus, stream_key_set), Credential::Stream);
+            assert_eq!(credential_used(core, stream_key_set), Credential::Account);
+        }
+        assert_eq!(credential_used(stream, true), Credential::Stream);
+        assert_eq!(credential_used(stream, false), Credential::Account);
+    }
 
     #[test]
     fn forbidden_errors_name_the_missing_permission() {

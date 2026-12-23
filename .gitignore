@@ -1,5 +1,7 @@
 **/target
 .env
+.env.*
+!.env.example
 .obsidian
 .claude/memory
 .claude/agent-memory

@@ -7,10 +7,14 @@ use crate::output::{self, PaginatedListJson};
 use crate::redact::RedactConfig;
 use anyhow::{Context, Result, bail};
 use bunny_net_api::core::{
-    CopyScopedApiKey, CreateScopedApiKey, CreatedScopedApiKey, ScopedApiKey, ScopedResourceType,
+    CopyScopedApiKey, CoreClient, CreateScopedApiKey, CreatedScopedApiKey, ScopedApiKey,
+    ScopedResourceType,
 };
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
+
+/// Resource ids by lowercased resource type; `*` means all of them.
+type ResourceIds = BTreeMap<String, Vec<String>>;
 
 // ---------------------------------------------------------------------------
 // Display rows
@@ -208,8 +212,8 @@ pub async fn handle(
             expiry,
             no_expiry: _,
         } => {
-            let resources = resource_map(resources);
-            check_permissions_have_resources(permissions, &resources)?;
+            let resources = resource_map(resources)?;
+            check_grant(&client, permissions, &resources).await?;
             let body = CreateScopedApiKey {
                 name: name.clone(),
                 description: description.clone(),
@@ -232,15 +236,24 @@ pub async fn handle(
             expiry,
         } => {
             let some_if_set = |v: &Vec<String>| (!v.is_empty()).then(|| v.clone());
+            let id = id.get();
+            let resources = resource_map(resources)?;
+            let restricts = !permissions.is_empty() || !resources.is_empty();
+            if restricts {
+                let source = client.get_scoped_api_key(id).await?;
+                let (permissions, resources) = copied_grant(&source, permissions, &resources)?;
+                check_grant(&client, &permissions, &resources).await?;
+            }
             let body = CopyScopedApiKey {
                 name: name.clone(),
                 description: description.clone(),
                 valid_ips: some_if_set(valid_ips),
                 expiry: date::normalise_datetime_opt(expiry.as_deref())?,
                 permissions: some_if_set(permissions),
-                resources: (!resources.is_empty()).then(|| resource_map(resources)),
+                resources: (!resources.is_empty()).then_some(resources),
+                global_allow: restricts.then_some(false),
             };
-            let created = client.copy_scoped_api_key(id.get(), &body).await?;
+            let created = client.copy_scoped_api_key(id, &body).await?;
             print_created(created, name, format)?;
         }
         ScopedKeyAction::Delete { id } => {
@@ -293,30 +306,131 @@ fn print_created(created: CreatedScopedApiKey, name: &str, format: OutputFormat)
 }
 
 /// Merge repeated `--resource` flags for the same type.
-fn resource_map(scopes: &[ResourceScope]) -> BTreeMap<String, Vec<String>> {
-    let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+fn resource_map(scopes: &[ResourceScope]) -> Result<ResourceIds> {
+    let mut map: ResourceIds = BTreeMap::new();
     for scope in scopes {
         map.entry(scope.kind.clone())
             .or_default()
             .extend(scope.ids.iter().cloned());
     }
-    map
+    // `ResourceScope` checks this within one flag; merging can mix them again.
+    for (kind, ids) in &map {
+        if ids.len() > 1 && covers_all(ids) {
+            bail!("--resource {kind}: `all` cannot be combined with specific ids");
+        }
+    }
+    Ok(map)
+}
+
+fn covers_all(ids: &[String]) -> bool {
+    ids.iter().any(|id| id == "*")
+}
+
+/// The permissions to check and the resources a restricted copy ends up with.
+///
+/// bunny keeps the source's entry for every resource type that is not
+/// overridden. Inherited permissions are only checked where their resources
+/// change, so a source key that is already inconsistent can still be copied.
+fn copied_grant(
+    source: &ScopedApiKey,
+    permissions: &[String],
+    overrides: &ResourceIds,
+) -> Result<(Vec<String>, ResourceIds)> {
+    if source.global_allow && permissions.is_empty() {
+        bail!(
+            "the source key has full access and no permissions to copy: pass --permission \
+             together with --resource to restrict the copy"
+        );
+    }
+    let mut resources: ResourceIds = source
+        .resources
+        .iter()
+        .flatten()
+        .map(|(kind, items)| {
+            let ids = items.iter().filter_map(|r| r.id.clone()).collect();
+            (kind.to_lowercase(), ids)
+        })
+        .collect();
+    resources.extend(overrides.clone());
+    // An empty entry denies the type.
+    resources.retain(|_, ids| !ids.is_empty());
+
+    let permissions = if permissions.is_empty() {
+        source
+            .permissions
+            .iter()
+            .flatten()
+            .filter(|p| resource_type(p).is_some_and(|kind| overrides.contains_key(&kind)))
+            .cloned()
+            .collect()
+    } else {
+        permissions.to_vec()
+    };
+    Ok((permissions, resources))
+}
+
+/// The resource type a permission applies to: `PullZone.Read` -> `pullzone`.
+fn resource_type(permission: &str) -> Option<String> {
+    let (kind, _) = permission.split_once('.')?;
+    Some(kind.to_lowercase())
+}
+
+/// Refuse permissions the key could never use.
+async fn check_grant(
+    client: &CoreClient,
+    permissions: &[String],
+    resources: &ResourceIds,
+) -> Result<()> {
+    check_permissions_have_resources(permissions, resources)?;
+    let limited = |p: &String| {
+        resource_type(p)
+            .is_some_and(|kind| resources.get(&kind).is_some_and(|ids| !covers_all(ids)))
+    };
+    if permissions.iter().any(limited) {
+        let types = client
+            .list_scoped_api_key_permissions()
+            .await
+            .context("checking which permissions need access to all resources")?;
+        check_wildcard_only(permissions, resources, &types)?;
+    }
+    Ok(())
+}
+
+/// Some permissions (e.g. `PullZone.Create`) only work on all resources of a
+/// type; with specific ids they grant nothing.
+fn check_wildcard_only(
+    permissions: &[String],
+    resources: &ResourceIds,
+    types: &BTreeMap<String, ScopedResourceType>,
+) -> Result<()> {
+    for row in permission_rows(types).iter().filter(|r| r.wildcard_only) {
+        let kind = &row.resource_type;
+        let limited = resources.get(kind).is_some_and(|ids| !covers_all(ids));
+        if limited
+            && permissions
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(&row.permission))
+        {
+            bail!(
+                "permission '{}' only works on all resources: use `--resource {kind}=all` or \
+                 leave the permission out",
+                row.permission
+            );
+        }
+    }
+    Ok(())
 }
 
 /// bunny accepts a permission without a matching resource entry, but the key
 /// can then never use it. Ask for the scope instead of silently granting all.
-fn check_permissions_have_resources(
-    permissions: &[String],
-    resources: &BTreeMap<String, Vec<String>>,
-) -> Result<()> {
+fn check_permissions_have_resources(permissions: &[String], resources: &ResourceIds) -> Result<()> {
     for permission in permissions {
-        let Some((kind, _)) = permission.split_once('.') else {
+        let Some(kind) = resource_type(permission) else {
             bail!(
                 "invalid permission '{permission}': expected <Product>.<Action>, e.g. \
                  PullZone.Purge (see `hoppy apikey scoped permissions`)"
             );
         };
-        let kind = kind.to_lowercase();
         if !resources.contains_key(&kind) {
             bail!(
                 "permission '{permission}' needs a matching --resource: use \
@@ -353,19 +467,65 @@ mod tests {
             scope("pullzone=1,2"),
             scope("PullZone=3"),
             scope("dnszone=all"),
-        ]);
+        ])
+        .unwrap();
         assert_eq!(map["pullzone"], ["1", "2", "3"]);
         assert_eq!(map["dnszone"], ["*"]);
     }
 
     #[test]
     fn permission_without_resource_is_refused() {
-        let resources = resource_map(&[scope("pullzone=1")]);
+        let resources = resource_map(&[scope("pullzone=1")]).unwrap();
         let check = |p: &str| check_permissions_have_resources(&[p.to_owned()], &resources);
         assert!(check("PullZone.Purge").is_ok());
         let err = check("DnsZone.Read").unwrap_err().to_string();
         assert!(err.contains("--resource dnszone=all"), "{err}");
         assert!(check("Purge").is_err());
+    }
+
+    #[test]
+    fn all_is_not_merged_with_specific_ids() {
+        for flags in [
+            ["pullzone=1", "pullzone=all"],
+            ["pullzone=all", "PullZone=1"],
+        ] {
+            let err = resource_map(&flags.map(scope)).unwrap_err().to_string();
+            assert!(err.contains("cannot be combined"), "{err}");
+        }
+    }
+
+    #[test]
+    fn copied_grant_merges_resources_like_bunny_does() {
+        let source: ScopedApiKey = serde_json::from_value(serde_json::json!({
+            "Permissions": ["pullzone.read", "dnszone.read"],
+            "Resources": {
+                "pullzone": [{"Id": "1"}], "dnszone": [{"Id": "*"}], "storagezone": []
+            },
+        }))
+        .unwrap();
+        let overrides = resource_map(&[scope("pullzone=2")]).unwrap();
+
+        // Only the inherited permission whose resources change is checked.
+        let (permissions, resources) = copied_grant(&source, &[], &overrides).unwrap();
+        assert_eq!(permissions, ["pullzone.read"]);
+        assert_eq!(resources["pullzone"], ["2"]);
+        assert_eq!(resources["dnszone"], ["*"]);
+        // An empty entry denies the type, so it backs no permission.
+        assert!(!resources.contains_key("storagezone"));
+
+        let requested = ["StorageZone.Read".to_owned()];
+        let (permissions, resources) = copied_grant(&source, &requested, &overrides).unwrap();
+        assert_eq!(permissions, requested);
+        assert!(check_permissions_have_resources(&permissions, &resources).is_err());
+    }
+
+    #[test]
+    fn full_access_key_needs_permissions_to_be_restricted() {
+        let source: ScopedApiKey =
+            serde_json::from_value(serde_json::json!({"GlobalAllow": true})).unwrap();
+        let overrides = resource_map(&[scope("pullzone=2")]).unwrap();
+        assert!(copied_grant(&source, &[], &overrides).is_err());
+        assert!(copied_grant(&source, &["PullZone.Read".to_owned()], &overrides).is_ok());
     }
 
     #[test]

@@ -339,7 +339,7 @@ the two invoice PDF endpoints, `GET /region`, `GET /country`, `GET /search`,
 |---|---|
 | `list` | List the account's API keys (`GET /apikey`, paginated `--page`/`--per-page`). Key values are redacted (`<set, length=N>`) in every format unless `--reveal` is passed. |
 | `scoped list` / `get` / `permissions` | Scoped API keys and the permissions they can be given (iter-92). Never returns the keys. |
-| `scoped create` / `copy` | Prints the new key once, unredacted: bunny never returns it again. `create` requires `--expiry` or `--no-expiry`, and a `--resource <type>=<ids\|all>` for each `--permission`. |
+| `scoped create` / `copy` | Prints the new key once, unredacted: bunny never returns it again. `create` requires `--expiry` or `--no-expiry`, and a `--resource <type>=<ids\|all>` for each `--permission`; permissions that only work on all resources are refused with specific ids. A copy of a full-access key keeps full access unless `--permission` and `--resource` restrict it. |
 | `scoped delete` | Revoke a key (asks for confirmation). |
 
 ### `billing`

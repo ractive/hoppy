@@ -120,6 +120,8 @@ async fn permissions_lists_every_grantable_permission() {
 #[tokio::test]
 async fn create_prints_the_key_once_but_not_in_debug_output() {
     let server = MockServer::start().await;
+    let catalogue = fixture_response(200, "core/scoped_apikey_permissions.json");
+    mock(&server, "GET", "/apikey/scoped/permissions", catalogue).await;
     Mock::given(method("POST"))
         .and(path("/apikey/scoped"))
         .and(header("AccessKey", "test-api-key"))
@@ -241,6 +243,18 @@ fn create_refuses_ambiguous_requests() {
         (
             &[
                 "--no-expiry",
+                "--permission",
+                "PullZone.Read",
+                "--resource",
+                "pullzone=1",
+                "--resource",
+                "pullzone=all",
+            ],
+            "cannot be combined",
+        ),
+        (
+            &[
+                "--no-expiry",
                 "--global-allow",
                 "--permission",
                 "PullZone.Read",
@@ -259,10 +273,15 @@ fn create_refuses_ambiguous_requests() {
 #[tokio::test]
 async fn copy_sends_only_overrides_and_delete_needs_confirmation() {
     let server = MockServer::start().await;
+    mock_source_key(
+        &server,
+        serde_json::from_str(&support::fixture("core/scoped_apikey_get.json")).unwrap(),
+    )
+    .await;
     Mock::given(method("POST"))
         .and(path("/apikey/scoped/k1/copy"))
         .and(body_json(
-            json!({"Name": "k2", "Resources": {"pullzone": ["9"]}}),
+            json!({"Name": "k2", "Resources": {"pullzone": ["9"]}, "GlobalAllow": false}),
         ))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"Id": "k2id", "Key": SCOPED_KEY})),
@@ -303,6 +322,82 @@ async fn copy_sends_only_overrides_and_delete_needs_confirmation() {
     let (ok, _, _) = run(&mut cmd(), &["--yes", "apikey", "scoped", "delete", "k1"]);
     assert!(ok);
     // `expect(1)` on the DELETE mock proves the aborted run sent nothing.
+}
+
+/// Source key `k1` and the permission catalogue, which `copy` reads to check a
+/// restricted copy.
+async fn mock_source_key(server: &MockServer, key: Value) {
+    let source = ResponseTemplate::new(200).set_body_json(key);
+    mock(server, "GET", "/apikey/scoped/k1", source).await;
+    let catalogue = fixture_response(200, "core/scoped_apikey_permissions.json");
+    mock(server, "GET", "/apikey/scoped/permissions", catalogue).await;
+}
+
+const COPY: [&str; 6] = ["apikey", "scoped", "copy", "k1", "--name", "k2"];
+
+/// A copy inherits `GlobalAllow`, so a restricted copy must switch it off.
+#[tokio::test]
+async fn restricted_copy_of_a_full_access_key_drops_full_access() {
+    let server = MockServer::start().await;
+    mock_source_key(&server, json!({"Id": "k1", "GlobalAllow": true})).await;
+    Mock::given(method("POST"))
+        .and(path("/apikey/scoped/k1/copy"))
+        .and(body_json(json!({
+            "Name": "k2", "Permissions": ["PullZone.Read"],
+            "Resources": {"pullzone": ["1"]}, "GlobalAllow": false
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"Id": "k2id", "Key": SCOPED_KEY})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let cmd = || support::hoppy_mock_cmd("test-api-key", &server.uri());
+
+    let scope = ["--resource", "pullzone=1"];
+    let (ok, _, stderr) = run(
+        cmd().args(COPY).args(scope),
+        &["--permission", "PullZone.Read"],
+    );
+    assert!(ok, "{stderr}");
+
+    let (ok, _, stderr) = run(cmd().args(COPY), &scope);
+    assert!(!ok);
+    assert!(stderr.contains("full access"), "{stderr}");
+}
+
+/// No POST is mocked: a refused request must not reach bunny.net.
+#[tokio::test]
+async fn permissions_that_would_grant_nothing_are_refused() {
+    let server = MockServer::start().await;
+    mock_source_key(
+        &server,
+        json!({"Id": "k1", "Permissions": ["pullzone.read"],
+               "Resources": {"pullzone": [{"Id": "1"}]}}),
+    )
+    .await;
+    let cmd = || support::hoppy_mock_cmd("test-api-key", &server.uri());
+
+    let create = ["apikey", "scoped", "create", "--name", "x", "--no-expiry"];
+    let (ok, _, stderr) = run(
+        cmd().args(create),
+        &[
+            "--permission",
+            "PullZone.Create",
+            "--resource",
+            "pullzone=1",
+        ],
+    );
+    assert!(!ok);
+    assert!(stderr.contains("only works on all resources"), "{stderr}");
+
+    let (ok, _, stderr) = run(cmd().args(COPY), &["--permission", "PullZone.Create"]);
+    assert!(!ok);
+    assert!(stderr.contains("only works on all resources"), "{stderr}");
+
+    let (ok, _, stderr) = run(cmd().args(COPY), &["--permission", "DnsZone.Read"]);
+    assert!(!ok);
+    assert!(stderr.contains("--resource dnszone=all"), "{stderr}");
 }
 
 // ---------------------------------------------------------------------------
@@ -381,6 +476,56 @@ async fn forbidden_error_is_readable_and_explained() {
         stderr.contains("access to all resources of a type"),
         "{stderr}"
     );
+}
+
+/// `BUNNY_STORAGE_KEY` and `BUNNY_STREAM_KEY` win over the scoped key, so the tip
+/// must not blame `BUNNY_API_KEY` when bunny.net rejects one of them.
+#[tokio::test]
+async fn tip_names_the_key_that_was_rejected() {
+    let server = MockServer::start().await;
+    let unauthorized = || {
+        ResponseTemplate::new(401)
+            .set_body_json(json!({"HttpCode": 401, "Message": "Unauthorized"}))
+    };
+    mock(&server, "GET", "/my-zone/", unauthorized()).await;
+    mock(&server, "GET", "/library/77/videos", unauthorized()).await;
+    let cases: [(&str, &str, &[&str]); 2] = [
+        (
+            "BUNNY_STORAGE_KEY",
+            "BUNNY_STORAGE_URL",
+            &["storage", "ls", "--zone", "my-zone", "--remote-path", "/"],
+        ),
+        (
+            "BUNNY_STREAM_KEY",
+            "BUNNY_STREAM_URL",
+            &["stream", "video", "list", "--library-id", "77"],
+        ),
+    ];
+    for (key_var, url_var, args) in cases {
+        let (ok, _, stderr) = run(
+            scoped_cmd(&server)
+                .env(key_var, "wrong")
+                .env(url_var, server.uri()),
+            args,
+        );
+        assert!(!ok);
+        assert!(stderr.contains(&format!("rejected {key_var}")), "{stderr}");
+        assert!(!stderr.contains("is a scoped key"), "{stderr}");
+    }
+}
+
+#[tokio::test]
+async fn script_errors_are_explained_too() {
+    let server = MockServer::start().await;
+    let body = fixture_response(401, "compute/error_unauthorized.json");
+    mock(&server, "GET", "/compute/script", body).await;
+    let (ok, _, stderr) = run(&mut scoped_cmd(&server), &["script", "list"]);
+    assert!(!ok);
+    assert!(
+        stderr.contains("401 (unauthorized): Invalid API key"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("is a scoped key"), "{stderr}");
 }
 
 /// The library's own `ApiKey` is hidden from a read-only scoped key, but the

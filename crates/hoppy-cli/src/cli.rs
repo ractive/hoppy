@@ -830,7 +830,8 @@ pub enum ScopedKeyAction {
         /// Description of what the key is for
         #[arg(long)]
         description: Option<String>,
-        /// Permission to grant, e.g. PullZone.Read (comma-separated or repeated)
+        /// Permission to grant, e.g. PullZone.Read (comma-separated or repeated).
+        /// Some need `<type>=all`, see `apikey scoped permissions`
         #[arg(long = "permission", value_name = "PERMISSION", value_delimiter = ',')]
         permissions: Vec<String>,
         /// Resources the key can reach: `<type>=<id>[,<id>…]` or `<type>=all` (repeatable)
@@ -853,6 +854,8 @@ pub enum ScopedKeyAction {
     ///
     /// Every setting you leave out is taken from the source key. Scoped keys
     /// cannot be edited, so this is also how to change one: copy, then delete.
+    /// The copy of a full-access key (`--global-allow`) has full access too, unless
+    /// you restrict it with `--permission` and `--resource`.
     Copy {
         /// ID of the key to copy (positional or `--id`)
         #[command(flatten)]

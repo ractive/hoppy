@@ -94,6 +94,10 @@ pub struct CopyScopedApiKey {
     pub permissions: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resources: Option<BTreeMap<String, Vec<String>>>,
+    /// Send `Some(false)` when restricting a copy: a key copied from one with
+    /// `GlobalAllow` otherwise inherits full access.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global_allow: Option<bool>,
 }
 
 /// Response of the create and copy calls: the only time `key` is returned.
