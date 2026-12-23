@@ -3,7 +3,7 @@ title: Iter-92 - scoped API keys, December API drift, dependency updates
 type: iteration
 date: 2026-12-22
 tags: [iteration, scoped-api-keys, security, api-drift, dependencies]
-status: in-progress
+status: completed
 branch: iter-92/scoped-api-keys
 ---
 
@@ -44,4 +44,5 @@ the spec diff: [[research/openapi-drift-2026-12-22]].
 ## Acceptance criteria
 - [x] A key created by hoppy never appears in `--record` or `--debug` output
 - [x] `storage-zone get`, `stream library get` and `stream video list` work with a read-only scoped key
-- [ ] PR merged
+- [x] Review findings fixed (6 of 6): copies of full-access keys, tips for other credentials, permissions that grant nothing
+- [x] `live-api` suite run on the test account

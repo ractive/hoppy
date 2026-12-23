@@ -2018,8 +2018,8 @@ fn live_stream_library_lifecycle() {
         );
 
         // 6. Stream library statistics (Stream API, per-library key — subject
-        //    to the fresh-library propagation window, retry on 401)
-        let lib_stats = support::hoppy_live_json_with_401_retry(&[
+        //    to the fresh-library propagation window, retried)
+        let lib_stats = support::hoppy_live_json_new_library(&[
             "stream",
             "library",
             "statistics",
@@ -2080,9 +2080,9 @@ fn live_stream_collection_lifecycle() {
 
         let col_name = support::unique_name("hoppy-test-col");
 
-        // 2. Create collection (Stream API, per-library key — retry on 401;
-        //    see support::hoppy_live_json_with_401_retry)
-        let col_create = support::hoppy_live_json_with_401_retry(&[
+        // 2. Create collection (Stream API, per-library key — retried;
+        //    see support::hoppy_live_json_new_library)
+        let col_create = support::hoppy_live_json_new_library(&[
             "stream",
             "collection",
             "create",
@@ -2112,8 +2112,8 @@ fn live_stream_collection_lifecycle() {
             &guid,
         ]);
 
-        // 3. Get collection (Stream API, per-library key — retry on 401)
-        let get = support::hoppy_live_json_with_401_retry(&[
+        // 3. Get collection (Stream API, per-library key — retried)
+        let get = support::hoppy_live_json_new_library(&[
             "stream",
             "collection",
             "get",
@@ -2134,8 +2134,8 @@ fn live_stream_collection_lifecycle() {
         );
 
         // 4. List collections and verify appears (Stream API, per-library
-        //    key — retry on 401)
-        let list = support::hoppy_live_json_with_401_retry(&[
+        //    key — retried)
+        let list = support::hoppy_live_json_new_library(&[
             "stream",
             "collection",
             "list",
@@ -2155,7 +2155,7 @@ fn live_stream_collection_lifecycle() {
         // 5. Update collection name (Stream API, per-library key — retry on
         //    401)
         let updated_col_name = format!("{col_name}-updated");
-        let update = support::hoppy_live_json_with_401_retry(&[
+        let update = support::hoppy_live_json_new_library(&[
             "stream",
             "collection",
             "update",
@@ -2173,8 +2173,8 @@ fn live_stream_collection_lifecycle() {
         );
 
         // 6. Get and verify name changed (Stream API, per-library key —
-        //    retry on 401)
-        let get2 = support::hoppy_live_json_with_401_retry(&[
+        //    retried)
+        let get2 = support::hoppy_live_json_new_library(&[
             "stream",
             "collection",
             "get",
