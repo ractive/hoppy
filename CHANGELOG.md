@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-23
+
 ### Breaking
 
 - `hoppy db` uses bunny.net's Database API v3. bunny removed v1 and v2 from its
@@ -570,7 +572,8 @@ Initial release.
 - Pagination support across all list commands
 - Credentials excluded from JSON output for security
 
-[Unreleased]: https://github.com/ractive/hoppy/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/ractive/hoppy/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/ractive/hoppy/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/ractive/hoppy/compare/v0.9.0...v0.10.0
 [0.1.1]: https://github.com/ractive/hoppy/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/ractive/hoppy/releases/tag/v0.1.0
