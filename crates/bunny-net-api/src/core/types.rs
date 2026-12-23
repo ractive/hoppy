@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use super::serde_helpers::{deserialize_string_lossy_option, null_to_empty_vec};
+use super::serde_helpers::{
+    deserialize_string_lossy_option, null_to_empty_string, null_to_empty_vec,
+};
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
@@ -42,6 +44,7 @@ forward_compat_repr_enum! {
         Script = 4,
         MagicContainerEndpoint = 5,
         PushZone = 6,
+        StreamLibrary = 8,
     }
 }
 
@@ -55,6 +58,7 @@ impl std::fmt::Display for OriginType {
             OriginType::Script => write!(f, "Script"),
             OriginType::MagicContainerEndpoint => write!(f, "MagicContainerEndpoint"),
             OriginType::PushZone => write!(f, "PushZone"),
+            OriginType::StreamLibrary => write!(f, "StreamLibrary"),
             Self::Unknown(n) => write!(f, "Unknown({n})"),
         }
     }
@@ -873,7 +877,7 @@ pub struct PullZone {
     // Security
     #[serde(default)]
     pub zone_security_enabled: bool,
-    #[serde(default, skip_serializing)]
+    #[serde(default, deserialize_with = "null_to_empty_string", skip_serializing)]
     pub zone_security_key: String,
 
     // Geo zones
@@ -1229,14 +1233,18 @@ pub struct PaginatedList<T> {
 }
 
 /// Structured API error returned by bunny.net in 4xx/5xx responses.
+///
+/// Most endpoints send PascalCase keys, but the scoped-key check in front of
+/// some of them answers in camelCase (`{"errorKey": "scopedApiKey.forbidden",
+/// "message": …}`), so both spellings are read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ApiError {
-    #[serde(default)]
+    #[serde(default, alias = "message")]
     pub message: String,
-    #[serde(default)]
+    #[serde(default, alias = "errorKey")]
     pub error_key: String,
-    #[serde(default)]
+    #[serde(default, alias = "statusCode")]
     pub status_code: u16,
 }
 
@@ -2731,7 +2739,7 @@ pub struct StorageZone {
     pub id: i64,
     pub user_id: String,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_empty_string")]
     pub password: String,
     #[serde(default)]
     pub date_modified: String,
@@ -2748,7 +2756,7 @@ pub struct StorageZone {
     /// Complex nested object — passed through as raw JSON.
     #[serde(default)]
     pub pull_zones: Option<serde_json::Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_empty_string")]
     pub read_only_password: String,
     #[serde(default)]
     pub rewrite_404_to_200: bool,
@@ -2767,6 +2775,15 @@ pub struct StorageZone {
     pub discount: i64,
     #[serde(default)]
     pub storage_zone_type: i64,
+    /// Whether FTP access is on (off by default for zones created since
+    /// 2026-12-17). `None` when the API does not send the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ftp_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sftp_enabled: Option<bool>,
+    /// The zone is temporarily read-only: every write is rejected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
 }
 
 /// Request body for `POST /storagezone` — create a new Storage Zone.
@@ -2779,6 +2796,10 @@ pub struct CreateStorageZone {
     pub replication_regions: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zone_tier: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ftp_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sftp_enabled: Option<bool>,
 }
 
 impl CreateStorageZone {
@@ -2788,7 +2809,21 @@ impl CreateStorageZone {
             region: region.into(),
             replication_regions: None,
             zone_tier: None,
+            ftp_enabled: None,
+            sftp_enabled: None,
         }
+    }
+
+    #[must_use]
+    pub fn ftp_enabled(mut self, enabled: bool) -> Self {
+        self.ftp_enabled = Some(enabled);
+        self
+    }
+
+    #[must_use]
+    pub fn sftp_enabled(mut self, enabled: bool) -> Self {
+        self.sftp_enabled = Some(enabled);
+        self
     }
 
     #[must_use]
@@ -2818,12 +2853,28 @@ pub struct UpdateStorageZone {
     pub custom_404_file_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rewrite_404_to_200: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ftp_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sftp_enabled: Option<bool>,
 }
 
 impl UpdateStorageZone {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[must_use]
+    pub fn ftp_enabled(mut self, enabled: bool) -> Self {
+        self.ftp_enabled = Some(enabled);
+        self
+    }
+
+    #[must_use]
+    pub fn sftp_enabled(mut self, enabled: bool) -> Self {
+        self.sftp_enabled = Some(enabled);
+        self
     }
 
     #[must_use]
@@ -3476,9 +3527,9 @@ pub struct VideoLibrary {
     pub storage_usage: i64,
     #[serde(default)]
     pub date_created: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_empty_string")]
     pub api_key: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_to_empty_string")]
     pub read_only_api_key: String,
     #[serde(default)]
     pub has_watermark: bool,
@@ -4859,6 +4910,7 @@ mod tests {
         assert_eq!(parse(1), Some(OriginType::DnsAccelerate));
         assert_eq!(parse(5), Some(OriginType::MagicContainerEndpoint));
         assert_eq!(parse(6), Some(OriginType::PushZone));
+        assert_eq!(parse(8), Some(OriginType::StreamLibrary));
     }
 
     use super::*;

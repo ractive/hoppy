@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -15,6 +16,9 @@ pub use crate::recording::debug::format_debug_body;
 use crate::recording::debug::print_debug_request_body;
 use crate::recording::{capture_request, maybe_record_response};
 
+use super::scoped_keys::{
+    CopyScopedApiKey, CreateScopedApiKey, CreatedScopedApiKey, ScopedApiKey, ScopedResourceType,
+};
 use super::types::{
     AccountStatistics, AddDnsRecord, ApiError, ApiKey, BillingDetails, BillingSummaryEntry,
     Country, CreateDnsZone, CreatePullZone, CreateStorageZone, CreateVideoLibrary, DnsImportResult,
@@ -1098,6 +1102,94 @@ impl CoreClient {
         ]);
         let response = self.send(rb).await?;
         self.handle_response(response).await
+    }
+
+    /// List the account's scoped API keys (metadata only, never the keys).
+    ///
+    /// Backs `GET /apikey/scoped`. Like the other scoped-key calls it needs the
+    /// account API key, or a scoped key with `GlobalAllow`; any other scoped
+    /// key gets `401`.
+    pub async fn list_scoped_api_keys(
+        &self,
+        page: Option<u32>,
+        per_page: Option<u32>,
+    ) -> Result<PaginatedList<ScopedApiKey>> {
+        let url = format!("{}/apikey/scoped", self.base_url);
+        let page = page.unwrap_or(1);
+        let per_page = per_page.unwrap_or(DEFAULT_PER_PAGE);
+        let rb = self.auth(self.http.get(&url)).query(&[
+            ("page", page.to_string()),
+            ("perPage", per_page.to_string()),
+        ]);
+        let response = self.send(rb).await?;
+        self.handle_response(response).await
+    }
+
+    /// Fetch one scoped API key's metadata.
+    ///
+    /// Backs `GET /apikey/scoped/{id}`.
+    pub async fn get_scoped_api_key(&self, id: &str) -> Result<ScopedApiKey> {
+        let url = self.scoped_key_url(id);
+        let response = self.send(self.auth(self.http.get(&url))).await?;
+        self.handle_response(response).await
+    }
+
+    /// List the resource types and permissions a scoped key can be granted,
+    /// keyed by resource type.
+    ///
+    /// Backs `GET /apikey/scoped/permissions`.
+    pub async fn list_scoped_api_key_permissions(
+        &self,
+    ) -> Result<BTreeMap<String, ScopedResourceType>> {
+        let url = format!("{}/apikey/scoped/permissions", self.base_url);
+        let response = self.send(self.auth(self.http.get(&url))).await?;
+        self.handle_response(response).await
+    }
+
+    /// Create a scoped API key. The response is the only place the key itself
+    /// is ever returned.
+    ///
+    /// Backs `POST /apikey/scoped`.
+    pub async fn create_scoped_api_key(
+        &self,
+        body: &CreateScopedApiKey,
+    ) -> Result<CreatedScopedApiKey> {
+        let url = format!("{}/apikey/scoped", self.base_url);
+        let rb = self.auth(self.http.post(&url)).json(body);
+        let response = self.send(rb).await?;
+        self.handle_response(response).await
+    }
+
+    /// Create a new scoped API key from an existing one; the source key keeps
+    /// working.
+    ///
+    /// Backs `POST /apikey/scoped/{id}/copy`.
+    pub async fn copy_scoped_api_key(
+        &self,
+        id: &str,
+        body: &CopyScopedApiKey,
+    ) -> Result<CreatedScopedApiKey> {
+        let url = format!("{}/copy", self.scoped_key_url(id));
+        let rb = self.auth(self.http.post(&url)).json(body);
+        let response = self.send(rb).await?;
+        self.handle_response(response).await
+    }
+
+    /// Revoke a scoped API key.
+    ///
+    /// Backs `DELETE /apikey/scoped/{id}`.
+    pub async fn delete_scoped_api_key(&self, id: &str) -> Result<()> {
+        let url = self.scoped_key_url(id);
+        let response = self.send(self.auth(self.http.delete(&url))).await?;
+        self.handle_empty_response(response).await
+    }
+
+    fn scoped_key_url(&self, id: &str) -> String {
+        format!(
+            "{}/apikey/scoped/{}",
+            self.base_url,
+            urlencoding::encode(id)
+        )
     }
 
     /// Fetch the per-pull-zone billing summary for the current month.

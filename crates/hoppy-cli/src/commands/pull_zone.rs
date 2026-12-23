@@ -95,6 +95,7 @@ fn origin_label(pz: &PullZone, app: Option<&str>, storage: &StorageNames) -> Str
         ),
         Some(OriginType::DnsAccelerate) => "DNS accelerate".to_owned(),
         Some(OriginType::PushZone) => "push zone".to_owned(),
+        Some(OriginType::StreamLibrary) => "stream library".to_owned(),
         Some(OriginType::Script) => "edge script".to_owned(),
         Some(OriginType::LoadBalancer) => "load balancer".to_owned(),
         Some(OriginType::Unknown(n)) => format!("origin type {n}"),

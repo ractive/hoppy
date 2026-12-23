@@ -47,6 +47,20 @@ where
     Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// Deserialize a `String` that tolerates a JSON `null` value.
+///
+/// bunny.net withholds secrets such as a storage zone's `Password` from scoped
+/// API keys that may only read. `null` becomes the empty string, the same as an
+/// absent field with `#[serde(default)]`.
+///
+/// Use as `#[serde(default, deserialize_with = "null_to_empty_string")]`.
+pub fn null_to_empty_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// Deserialize an `Option<String>` that is *tolerant* of non-string JSON values.
 ///
 /// The bunny.net API documents `OptimizerClasses` as a JSON string (a serialised

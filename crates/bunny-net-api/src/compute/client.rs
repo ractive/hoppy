@@ -15,6 +15,22 @@ use super::types::{
 
 const BASE_URL: &str = "https://api.bunny.net";
 
+/// Build the error for a failed response. The status and error key are part of
+/// the text because callers tell auth failures apart by them.
+fn response_error(status: StatusCode, bytes: &[u8]) -> anyhow::Error {
+    let Ok(api_err) = serde_json::from_slice::<ApiError>(bytes) else {
+        return anyhow!("HTTP {status}");
+    };
+    let code = status.as_u16();
+    match (&api_err.error_key, &api_err.message) {
+        (Some(key), Some(message)) => anyhow!("bunny.net API error {code} ({key}): {message}"),
+        (Some(detail), None) | (None, Some(detail)) => {
+            anyhow!("bunny.net API error {code}: {detail}")
+        }
+        (None, None) => anyhow!("HTTP {status}"),
+    }
+}
+
 /// Client for the bunny.net Edge Scripting (Compute) API.
 ///
 /// Authenticates via the `AccessKey` header. Construct with [`ComputeClient::new`].
@@ -132,12 +148,7 @@ impl ComputeClient {
         if status.is_success() {
             Ok(serde_json::from_slice(&bytes)?)
         } else {
-            let api_err = serde_json::from_slice::<ApiError>(&bytes).unwrap_or(ApiError {
-                error_key: None,
-                field: None,
-                message: Some(format!("HTTP {status}")),
-            });
-            Err(anyhow!("{api_err}"))
+            Err(response_error(status, &bytes))
         }
     }
 
@@ -147,12 +158,7 @@ impl ComputeClient {
         if status.is_success() {
             Ok(())
         } else {
-            let api_err = serde_json::from_slice::<ApiError>(&bytes).unwrap_or(ApiError {
-                error_key: None,
-                field: None,
-                message: Some(format!("HTTP {status}")),
-            });
-            Err(anyhow!("{api_err}"))
+            Err(response_error(status, &bytes))
         }
     }
 
@@ -448,12 +454,7 @@ impl ComputeClient {
         } else if status.is_success() {
             Ok(serde_json::from_slice(&bytes)?)
         } else {
-            let api_err = serde_json::from_slice::<ApiError>(&bytes).unwrap_or(ApiError {
-                error_key: None,
-                field: None,
-                message: Some(format!("HTTP {status}")),
-            });
-            Err(anyhow!("{api_err}"))
+            Err(response_error(status, &bytes))
         }
     }
 
@@ -520,12 +521,7 @@ impl ComputeClient {
         } else if status.is_success() {
             Ok(serde_json::from_slice(&bytes)?)
         } else {
-            let api_err = serde_json::from_slice::<ApiError>(&bytes).unwrap_or(ApiError {
-                error_key: None,
-                field: None,
-                message: Some(format!("HTTP {status}")),
-            });
-            Err(anyhow!("{api_err}"))
+            Err(response_error(status, &bytes))
         }
     }
 
@@ -589,6 +585,21 @@ mod tests {
     fn client_debug_defaults_false() {
         let client = ComputeClient::new("key");
         assert!(!client.debug);
+    }
+
+    #[test]
+    fn response_errors_name_status_and_key() {
+        let error = |body: &str| response_error(StatusCode::UNAUTHORIZED, body.as_bytes());
+        assert_eq!(
+            error(r#"{"ErrorKey":"unauthorized","Message":"Invalid API key"}"#).to_string(),
+            "bunny.net API error 401 (unauthorized): Invalid API key"
+        );
+        assert_eq!(
+            error(r#"{"message":"nope"}"#).to_string(),
+            "bunny.net API error 401: nope"
+        );
+        assert_eq!(error("{}").to_string(), "HTTP 401 Unauthorized");
+        assert_eq!(error("<html>").to_string(), "HTTP 401 Unauthorized");
     }
 
     #[test]

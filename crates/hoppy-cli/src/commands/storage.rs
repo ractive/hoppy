@@ -3,6 +3,7 @@ use crate::cli::{OutputFormat, StorageAction};
 use crate::output;
 use crate::progress;
 use anyhow::{Context, Result, bail};
+use bunny_net_api::core::StorageZone;
 use bunny_net_api::storage::StorageClient;
 use bunny_net_api::storage::StorageObject;
 use std::io::{self, BufRead, Write};
@@ -63,7 +64,7 @@ pub async fn handle(
             remote_path,
             region,
         } => {
-            let client = build_storage_client(zone, region, &opts).await?;
+            let client = build_storage_client(zone, region, Access::Read, &opts).await?;
             let path = remote_path.trim_matches('/');
             let objects = client.list_files(zone, path).await?;
             if let OutputFormat::Json = format {
@@ -83,7 +84,7 @@ pub async fn handle(
             region,
             checksum,
         } => {
-            let client = build_storage_client(zone, region, &opts).await?;
+            let client = build_storage_client(zone, region, Access::Write, &opts).await?;
             let (dir, name) = split_remote_path(remote_path)?;
 
             // Resolve the optional integrity checksum. `--checksum <hex>` supplies
@@ -151,7 +152,7 @@ pub async fn handle(
             file,
             region,
         } => {
-            let client = build_storage_client(zone, region, &opts).await?;
+            let client = build_storage_client(zone, region, Access::Read, &opts).await?;
             let (dir, name) = split_remote_path(remote_path)?;
             let display_path = remote_path.trim_start_matches('/');
 
@@ -214,7 +215,7 @@ pub async fn handle(
                     return Ok(());
                 }
             }
-            let client = build_storage_client(zone, region, &opts).await?;
+            let client = build_storage_client(zone, region, Access::Write, &opts).await?;
             if is_directory {
                 let dir = remote_path.trim_matches('/');
                 if dir.is_empty() {
@@ -310,14 +311,42 @@ async fn sha256_file_hex(path: &str) -> Result<String> {
     Ok(out)
 }
 
+/// What a command does to the zone, which decides the password it needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Read,
+    Write,
+}
+
+/// Pick the zone password to authenticate with.
+///
+/// bunny leaves `Password` empty when the zone was fetched with a scoped API
+/// key that lacks `StorageZone.Update`; the read-only password then still
+/// serves reads.
+fn select_password(zone: &StorageZone, access: Access) -> Result<&str> {
+    if !zone.password.is_empty() {
+        return Ok(&zone.password);
+    }
+    if access == Access::Read && !zone.read_only_password.is_empty() {
+        return Ok(&zone.read_only_password);
+    }
+    bail!(
+        "bunny.net returned no usable password for storage zone '{}': set BUNNY_STORAGE_KEY \
+         (a scoped BUNNY_API_KEY only sees the password with the StorageZone.Update permission)",
+        zone.name
+    )
+}
+
 /// Resolve the storage access key and build a `StorageClient`.
 ///
 /// Resolution order:
 /// 1. `BUNNY_STORAGE_KEY` environment variable.
-/// 2. Fetch the storage zone via the Core API and use its `Password` field.
+/// 2. Fetch the storage zone via the Core API and use its password. The
+///    Storage API itself does not accept scoped API keys.
 async fn build_storage_client(
     zone_name: &str,
     region: &str,
+    access: Access,
     opts: &auth::ClientOpts<'_>,
 ) -> Result<StorageClient> {
     let access_key = if let Some(key) = auth::get_storage_key() {
@@ -332,19 +361,15 @@ async fn build_storage_client(
         let result = core
             .list_storage_zones(None, None, Some(zone_name), None)
             .await
-            .context("fetching storage zones to resolve access key")?;
+            .context(
+                "looking up the storage zone's password (set BUNNY_STORAGE_KEY to skip this)",
+            )?;
         let zone = result
             .items
             .into_iter()
             .find(|z| z.name == zone_name)
             .with_context(|| format!("storage zone '{zone_name}' not found"))?;
-        if zone.password.is_empty() {
-            bail!(
-                "storage zone '{zone_name}' password is empty; \
-                 set BUNNY_STORAGE_KEY instead"
-            );
-        }
-        zone.password
+        select_password(&zone, access)?.to_owned()
     };
 
     let mut client = if let Some(url) = auth::get_storage_url() {
@@ -365,6 +390,31 @@ async fn build_storage_client(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn zone(password: &str, read_only_password: &str) -> StorageZone {
+        serde_json::from_value(serde_json::json!({
+            "Id": 1, "UserId": "u", "Name": "z",
+            "Password": password, "ReadOnlyPassword": read_only_password,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn select_password_prefers_the_full_password() {
+        let z = zone("rw", "ro");
+        assert_eq!(select_password(&z, Access::Read).unwrap(), "rw");
+        assert_eq!(select_password(&z, Access::Write).unwrap(), "rw");
+    }
+
+    #[test]
+    fn select_password_falls_back_to_read_only_for_reads_only() {
+        let z = zone("", "ro");
+        assert_eq!(select_password(&z, Access::Read).unwrap(), "ro");
+        let err = select_password(&z, Access::Write).unwrap_err().to_string();
+        assert!(err.contains("BUNNY_STORAGE_KEY"), "{err}");
+        assert!(err.contains("StorageZone.Update"), "{err}");
+        assert!(select_password(&zone("", ""), Access::Read).is_err());
+    }
 
     #[test]
     fn normalise_checksum_uppercases_valid_digest() {

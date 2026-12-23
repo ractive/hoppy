@@ -7,6 +7,7 @@ pub mod logs;
 pub mod pull_zone;
 pub mod pull_zone_containers;
 pub mod purge;
+pub mod scoped_keys;
 pub mod script;
 pub mod search_extra;
 pub mod shield;

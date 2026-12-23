@@ -125,7 +125,9 @@ The Stream API requires a per-library API key (not the account API key). Availab
 
 Verified empirically (2026-07-03): 3/3 fresh libraries hit a 401 on the very first collection-create attempt right after library creation, then succeeded 2-6 seconds later on retry.
 
-**Workaround:** Retry with backoff on 401 for the first Stream API call against a just-created library. See `create_collection_with_retry` in `crates/hoppy-cli/tests/e2e/cli_stream.rs` and [[backlog/live-stream-collection-401]]. Same class of eventual-consistency issue as storage zone propagation (`cli_storage.rs` sleeps 5s after zone create).
+Since then the answer changed (seen 2026-12-23): 3/3 fresh libraries got `404` "The requested video library was not found." for 3-8 seconds, then 200.
+
+**Workaround:** Retry with backoff on 401 and on that 404 for the first Stream API call against a just-created library. See `hoppy_live_json_new_library` in `crates/hoppy-cli/tests/e2e/support/mod.rs` and [[backlog/live-stream-collection-401]]. Same class of eventual-consistency issue as storage zone propagation (`cli_storage.rs` sleeps 5s after zone create).
 
 ## Video upload is two-step with raw binary PUT
 
@@ -388,6 +390,16 @@ configs for app ids that don't exist. Don't rely on it to catch typos.
   both casings.
 - **Shield zones cannot be deleted** (no API). Deleting the pull zone leaves an
   orphaned shield zone; dogfooding leaves one behind per run.
+
+## Scoped API keys (checked live 2026-12-22)
+
+- Secrets are **`null`**, not missing, when the key lacks `.Update`: storage
+  zone `Password`, library `ApiKey`. Never model them as a plain `String`
+  without `null_to_empty_string`.
+- A blocked IP address and a missing permission give the identical 403.
+- Database v1 rejects every scoped key; the Storage API accepts only zone
+  passwords; the Stream API accepts the scoped key itself.
+- Full table: [[research/openapi-drift-2026-12-22]].
 
 ## Related
 

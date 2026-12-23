@@ -1,0 +1,11 @@
+{
+  "Id": "k1AbCdEfGhIj",
+  "Name": "purge-from-ci",
+  "Description": "Used by the CI pipeline",
+  "ValidIps": ["203.0.113.0/24"],
+  "Expiry": "2027-03-31T00:00:00",
+  "Permissions": ["pullzone.purge"],
+  "Resources": { "pullzone": [{ "Id": "12345", "Name": "my-zone" }] },
+  "OwnerId": "00000000-0000-0000-0000-000000000001",
+  "GlobalAllow": false
+}

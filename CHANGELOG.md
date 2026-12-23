@@ -12,10 +12,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bunny-net-api` library: `recording::set_no_redact(bool)` turns off
   fixture redaction for the process without setting `HOPPY_NO_REDACT`.
   `hoppy --no-redact` now uses it instead of an `unsafe` `set_var`.
+- Scoped API keys (`bnyscpd_…`) work in `BUNNY_API_KEY`: `auth check` passes
+  without the `Billing.Read` permission, `stream` commands use the key
+  directly, `storage ls` and `storage download` fall back to the read-only
+  password, and 401/403 errors explain what the key may be missing.
+- `hoppy apikey scoped list/get/permissions/create/copy/delete` manages scoped
+  API keys.
+- `storage-zone create` and `update` take `--ftp-enabled` and `--sftp-enabled`.
+  bunny.net turns FTP off for new zones since 2026-12-17.
+- Pull zones with a Stream library as origin and `oci` container registries
+  are recognised.
+
+### Security
+
+- `--record` and `--debug` redact scoped API keys wherever they appear. Until
+  now only the 72-character account key was recognised by its value.
+
+### Fixed
+
+- `storage-zone get` and `stream library get` no longer fail when bunny.net
+  withholds a password or API key from a scoped key.
+- API errors sent with camelCase keys are shown instead of an empty message.
+- `script` errors include the HTTP status and bunny.net's error key.
+- `stream video upload --resumable` no longer leaves an empty video behind
+  when the library's API key cannot be read.
 
 ### Changed
 
-- Dependencies updated to their latest versions (tabled 0.22, base64 0.23,
+- Dependencies updated to their latest versions (tabled 0.22, base64 0.23, walkdir 3,
   syn 3). tabled 0.22 drops the unmaintained `proc-macro-error2`.
 
 ## [0.10.0] - 2026-11-02

@@ -201,7 +201,10 @@ impl StreamClient {
             serde_json::from_slice(&bytes)
                 .with_context(|| format!("deserialising response (HTTP {status}): {body}"))
         } else {
-            bail!("HTTP {status}: {}", String::from_utf8_lossy(&bytes));
+            bail!(
+                "Stream API returned HTTP {status}: {}",
+                String::from_utf8_lossy(&bytes)
+            );
         }
     }
 

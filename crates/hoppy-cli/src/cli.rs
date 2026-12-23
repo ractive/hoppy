@@ -755,7 +755,11 @@ pub enum Commands {
 
 #[derive(Subcommand)]
 pub enum AuthAction {
-    /// Validate the API key and display account billing info
+    /// Validate the API key and display account billing info.
+    ///
+    /// Works with scoped API keys too. Without the Billing.Read permission it
+    /// only reports that bunny.net recognises the key: a key that is blocked
+    /// from this IP address looks the same.
     Check,
 }
 
@@ -777,6 +781,151 @@ pub enum ApikeyAction {
         #[arg(long)]
         reveal: bool,
     },
+    /// Manage scoped API keys (limited permissions, resources, IPs, expiry).
+    ///
+    /// These commands need the account API key in BUNNY_API_KEY, or a scoped
+    /// key created with `--global-allow`.
+    Scoped {
+        #[command(subcommand)]
+        action: ScopedKeyAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ScopedKeyAction {
+    /// List scoped API keys. Never shows the keys themselves.
+    List {
+        /// Page number (1-based)
+        #[arg(long)]
+        page: Option<u32>,
+        /// Items per page (5-1000)
+        #[arg(long)]
+        per_page: Option<u32>,
+    },
+    /// Show a scoped API key's permissions, resources, allowed IPs and expiry
+    Get {
+        /// Scoped API key ID (positional or `--id`)
+        #[command(flatten)]
+        id: IdArg<String>,
+    },
+    /// List the permissions and resource types a key can be given
+    Permissions,
+    /// Create a scoped API key and print it. The key is shown only once.
+    ///
+    /// EXAMPLES:
+    ///   # CI key that can only purge one pull zone
+    ///   hoppy apikey scoped create --name purge-from-ci --expiry 2027-03-31 \
+    ///     --permission PullZone.Purge --resource pullzone=12345
+    ///
+    ///   # Read-only key for all pull zones and DNS zones, from one network
+    ///   hoppy apikey scoped create --name monitoring --expiry 2027-12-31 \
+    ///     --permission PullZone.Read,DnsZone.Read \
+    ///     --resource pullzone=all --resource dnszone=all --valid-ip 203.0.113.0/24
+    #[command(group(clap::ArgGroup::new("lifetime").required(true).args(["expiry", "no_expiry"])))]
+    #[command(group(clap::ArgGroup::new("grant").required(true).args(["permissions", "global_allow"])))]
+    Create {
+        /// Key name, unique on the account
+        #[arg(long)]
+        name: String,
+        /// Description of what the key is for
+        #[arg(long)]
+        description: Option<String>,
+        /// Permission to grant, e.g. PullZone.Read (comma-separated or repeated).
+        /// Some need `<type>=all`, see `apikey scoped permissions`
+        #[arg(long = "permission", value_name = "PERMISSION", value_delimiter = ',')]
+        permissions: Vec<String>,
+        /// Resources the key can reach: `<type>=<id>[,<id>…]` or `<type>=all` (repeatable)
+        #[arg(long = "resource", value_name = "TYPE=IDS", requires = "permissions")]
+        resources: Vec<ResourceScope>,
+        /// Grant everything, like the account API key
+        #[arg(long, conflicts_with_all = ["permissions", "resources"])]
+        global_allow: bool,
+        /// IP address or CIDR block allowed to use the key (comma-separated or repeated); any if omitted
+        #[arg(long = "valid-ip", value_name = "IP", value_delimiter = ',')]
+        valid_ips: Vec<String>,
+        /// Expiry in UTC (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ)
+        #[arg(long)]
+        expiry: Option<String>,
+        /// Create a key that never expires
+        #[arg(long)]
+        no_expiry: bool,
+    },
+    /// Create a new key from an existing one and print it. The source key keeps working.
+    ///
+    /// Every setting you leave out is taken from the source key. Scoped keys
+    /// cannot be edited, so this is also how to change one: copy, then delete.
+    /// The copy of a full-access key (`--global-allow`) has full access too, unless
+    /// you restrict it with `--permission` and `--resource`.
+    Copy {
+        /// ID of the key to copy (positional or `--id`)
+        #[command(flatten)]
+        id: IdArg<String>,
+        /// Name for the new key, unique on the account
+        #[arg(long)]
+        name: String,
+        /// Description of what the key is for
+        #[arg(long)]
+        description: Option<String>,
+        /// Replace the permissions (comma-separated or repeated)
+        #[arg(long = "permission", value_name = "PERMISSION", value_delimiter = ',')]
+        permissions: Vec<String>,
+        /// Replace one resource type's entry: `<type>=<id>[,<id>…]` or `<type>=all` (repeatable)
+        #[arg(long = "resource", value_name = "TYPE=IDS")]
+        resources: Vec<ResourceScope>,
+        /// Replace the allowed IP addresses or CIDR blocks (comma-separated or repeated)
+        #[arg(long = "valid-ip", value_name = "IP", value_delimiter = ',')]
+        valid_ips: Vec<String>,
+        /// Replace the expiry, in UTC (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ)
+        #[arg(long)]
+        expiry: Option<String>,
+    },
+    /// Delete (revoke) a scoped API key. Anything using it stops working.
+    Delete {
+        /// Scoped API key ID (positional or `--id`)
+        #[command(flatten)]
+        id: IdArg<String>,
+    },
+}
+
+/// A `--resource <type>=<ids>` value for a scoped API key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourceScope {
+    /// Lowercased resource type, e.g. `pullzone`.
+    pub kind: String,
+    /// Resource ids, or a single `*` for all of them.
+    pub ids: Vec<String>,
+}
+
+impl std::str::FromStr for ResourceScope {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let usage = "expected <type>=<id>[,<id>…] or <type>=all, e.g. pullzone=12345";
+        let (kind, ids) = s.split_once('=').ok_or(usage)?;
+        let kind = kind.trim().to_lowercase();
+        // An empty list would be sent as "deny this type", which is never what
+        // a typo such as `pullzone=` means.
+        let ids: Vec<String> = ids
+            .split(',')
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(|id| {
+                if id.eq_ignore_ascii_case("all") {
+                    "*"
+                } else {
+                    id
+                }
+            })
+            .map(str::to_owned)
+            .collect();
+        if kind.is_empty() || ids.is_empty() {
+            return Err(usage.to_owned());
+        }
+        if ids.len() > 1 && ids.iter().any(|id| id == "*") {
+            return Err("`all` cannot be combined with specific ids".to_owned());
+        }
+        Ok(Self { kind, ids })
+    }
 }
 
 // -- Billing --
@@ -2186,6 +2335,13 @@ pub enum StorageZoneAction {
         /// Storage zone tier
         #[arg(long, value_enum)]
         zone_tier: Option<StorageZoneTierArg>,
+        /// Turn FTP access on or off (bunny's default: off). FTP is unencrypted
+        /// and uses the zone password.
+        #[arg(long)]
+        ftp_enabled: Option<bool>,
+        /// Turn SFTP access on or off
+        #[arg(long)]
+        sftp_enabled: Option<bool>,
     },
     /// Update a storage zone
     Update {
@@ -2201,6 +2357,12 @@ pub enum StorageZoneAction {
         /// HTTP/HTTPS origin URL for the storage zone (when used as an origin mirror).
         #[arg(long)]
         origin_url: Option<String>,
+        /// Turn FTP access on or off. FTP is unencrypted and uses the zone password.
+        #[arg(long)]
+        ftp_enabled: Option<bool>,
+        /// Turn SFTP access on or off
+        #[arg(long)]
+        sftp_enabled: Option<bool>,
     },
     /// Delete a storage zone.
     ///

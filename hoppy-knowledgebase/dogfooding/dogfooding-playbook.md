@@ -135,8 +135,9 @@ writing any fixture to disk. The following are masked automatically:
 - **Value patterns**: URLs containing `?token=`, `&token=`, `signature=`, or
   `expires=`; JWT-shaped strings (`eyJ`-prefixed, three base64url segments —
   the prefix requirement keeps three-label hostnames like `kiki.bunny.net`
-  and version strings like `1.2.3` readable); bunny.net account API keys
-  (two concatenated UUIDs, 72 chars) under any field name.
+  and version strings like `1.2.3` readable); bunny.net API keys
+  under any field name: account keys (two concatenated UUIDs, 72 chars) and
+  anything containing the scoped-key prefix `bnyscpd_`.
 
 Offline wiremock e2e tests never record: the `hoppy_cmd()` test helper strips
 `HOPPY_RECORD_DIR`/`HOPPY_NO_REDACT` so a workspace-wide recording sweep only

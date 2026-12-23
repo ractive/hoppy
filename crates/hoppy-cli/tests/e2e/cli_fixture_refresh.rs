@@ -232,7 +232,7 @@ fn shape_report_exit_code_two_when_recording_has_double_uuid() {
     let recorded_dir = dir.path().join("recorded");
     let fixtures_dir = real_fixtures_dir();
 
-    let double_uuid = "eda66cfe-8fd7-4040-997f-77a6c66fe488ea41a773-201d-4cbf-81df-1735d605b486";
+    let double_uuid = "11111111-2222-4333-8444-55555555555566666666-7777-4888-9999-000000000000";
     write_recording(
         &recorded_dir,
         "core",

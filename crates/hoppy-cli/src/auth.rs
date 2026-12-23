@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use bunny_net_api::compute::ComputeClient;
 use bunny_net_api::containers::ContainersClient;
-use bunny_net_api::core::CoreClient;
+use bunny_net_api::core::{CoreClient, is_scoped_api_key};
 use bunny_net_api::database::DatabaseClient;
 use bunny_net_api::logging::LoggingClient;
 use bunny_net_api::origin_errors::OriginErrorsClient;
@@ -54,6 +54,103 @@ pub fn get_api_key() -> Result<String> {
              Set it with: export BUNNY_API_KEY=your-api-key"
         ),
     }
+}
+
+/// Explain an auth failure that a scoped API key may have caused.
+///
+/// `error` is the full rendered error chain: each bunny.net service words its
+/// 401/403 differently, so there is no common type to match on. Returns `None`
+/// when `BUNNY_API_KEY` is not a scoped key or the error is about something
+/// else.
+pub fn scoped_key_tip(error: &str) -> Option<&'static str> {
+    let key = env::var("BUNNY_API_KEY").ok()?;
+    if !is_scoped_api_key(&key) {
+        return None;
+    }
+    match credential_used(error, get_stream_key().is_some()) {
+        Credential::Account => explain_scoped_key_error(error),
+        Credential::Storage => (get_storage_key().is_some() && is_auth_error(error)).then_some(
+            "the Storage API rejected BUNNY_STORAGE_KEY, not BUNNY_API_KEY; it must be the \
+             password of this storage zone",
+        ),
+        Credential::Stream => (get_stream_key().is_some() && is_auth_error(error)).then_some(
+            "the Stream API rejected BUNNY_STREAM_KEY, not BUNNY_API_KEY; it must be the \
+             API key of this library",
+        ),
+    }
+}
+
+/// The credential a failed request was sent with.
+#[derive(Debug, PartialEq, Eq)]
+enum Credential {
+    /// `BUNNY_API_KEY`
+    Account,
+    /// A storage zone password
+    Storage,
+    /// A video library's own key
+    Stream,
+}
+
+/// Tell from the error text which credential the failed request used.
+///
+/// The Storage API only takes zone passwords and resumable (TUS) uploads only
+/// the library's own key. Other Stream API calls send the scoped key itself
+/// unless `BUNNY_STREAM_KEY` is set.
+fn credential_used(error: &str, stream_key_set: bool) -> Credential {
+    if error.contains("Storage API ") {
+        Credential::Storage
+    } else if error.contains("TUS ") || (stream_key_set && error.contains("Stream API ")) {
+        Credential::Stream
+    } else {
+        Credential::Account
+    }
+}
+
+/// Whether the error text reports a 401 or 403.
+fn is_auth_error(error: &str) -> bool {
+    [
+        "authentication.failed",
+        "Authorization has been denied",
+        "HTTP 401",
+        "HTTP 403",
+        "status 401",
+        "status 403",
+        "error 401",
+        "error 403",
+    ]
+    .iter()
+    .any(|needle| error.contains(needle))
+}
+
+fn explain_scoped_key_error(error: &str) -> Option<&'static str> {
+    let has = |needles: &[&str]| needles.iter().any(|n| error.contains(n));
+    // The Database API v1 has no scoped-key support at all; v2 has.
+    if has(&["You are not allowed to perform this action"]) {
+        return Some(
+            "BUNNY_API_KEY is a scoped key, which bunny's v1 database API rejects; \
+             use the `hoppy db v2 …` commands or the account API key",
+        );
+    }
+    if has(&[
+        "scopedApiKey.forbidden",
+        "scoped API key does not have permission",
+    ]) {
+        return Some(
+            "BUNNY_API_KEY is a scoped key without the permission or resource this needs, or \
+             one that does not allow this IP address. \
+             Listing and creating need access to all resources of a type; a key limited \
+             to some of them can only `get` those by id. Keys can't be edited: create a \
+             new one",
+        );
+    }
+    if is_auth_error(error) {
+        return Some(
+            "BUNNY_API_KEY is a scoped key. It may be expired, deleted or not allowed from \
+             this IP address, or this endpoint may not accept scoped keys; the account API \
+             key works everywhere",
+        );
+    }
+    None
 }
 
 fn get_env_url(var: &str) -> Option<String> {
@@ -245,5 +342,62 @@ pub fn get_stream_key() -> Option<String> {
     match env::var("BUNNY_STREAM_KEY") {
         Ok(key) if !key.is_empty() => Some(key),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::explain_scoped_key_error as explain;
+    use super::{Credential, credential_used};
+
+    #[test]
+    fn errors_are_attributed_to_the_credential_that_was_sent() {
+        let storage = "Storage API error 401: Unauthorized";
+        let stream = "Stream API returned HTTP 401 Unauthorized: ";
+        let tus = "TUS create failed (HTTP 401 Unauthorized): ";
+        let core = "bunny.net API error 401 (authentication.failed): no";
+        for stream_key_set in [true, false] {
+            assert_eq!(
+                credential_used(storage, stream_key_set),
+                Credential::Storage
+            );
+            assert_eq!(credential_used(tus, stream_key_set), Credential::Stream);
+            assert_eq!(credential_used(core, stream_key_set), Credential::Account);
+        }
+        assert_eq!(credential_used(stream, true), Credential::Stream);
+        assert_eq!(credential_used(stream, false), Credential::Account);
+    }
+
+    #[test]
+    fn forbidden_errors_name_the_missing_permission() {
+        for err in [
+            "bunny.net API error 403 (scopedApiKey.forbidden): nope",
+            "The scoped API key does not have permission to perform this action.",
+        ] {
+            assert!(explain(err).unwrap().contains("permission or resource"));
+        }
+    }
+
+    #[test]
+    fn database_v1_rejection_points_at_v2() {
+        let err = r#"HTTP 403 Forbidden: {"error":"You are not allowed to perform this action"}"#;
+        assert!(explain(err).unwrap().contains("hoppy db v2"));
+    }
+
+    #[test]
+    fn unauthorized_errors_list_the_possible_causes() {
+        for err in [
+            "bunny.net API error 401 (authentication.failed): Authentication is required.",
+            "Origin Errors API returned HTTP 401 Unauthorized",
+            "Shield API returned status 403 Forbidden",
+        ] {
+            assert!(explain(err).unwrap().contains("expired"), "{err}");
+        }
+    }
+
+    #[test]
+    fn unrelated_errors_get_no_tip() {
+        assert!(explain("bunny.net API error 404 (pullzone.not_found): gone").is_none());
+        assert!(explain("HTTP request failed: connection refused").is_none());
     }
 }
