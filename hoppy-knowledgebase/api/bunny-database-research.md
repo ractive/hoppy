@@ -12,6 +12,11 @@ type: reference
 
 # Bunny.net Database (libSQL) API Research
 
+> **Since 2026-12-23 hoppy uses v3** ([[iterations/iteration-93-database-v3]]).
+> This note describes v1 and v2 as of May 2026. v1 is still used for groups,
+> fork, restore and versions; v2 is not used any more. For v3 see
+> [[api/bunny-api-quirks]] and `specs/database.json`.
+
 ## Overview
 
 bunny.net Database is a managed libSQL/SQLite service. There are two distinct

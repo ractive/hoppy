@@ -7,8 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `hoppy db` uses bunny.net's Database API v3. bunny removed v1 and v2 from its
+  documentation on 2026-12-01.
+  - `--format json` output has the names v3 uses: `Id`, `Url`, `StorageRegion`,
+    … instead of `id`, `url`, …. This covers `list`, `get`, `create`, `fork`
+    and `config`. `list` prints one page inside `Items`, like the other list
+    commands; `--all` gets every page.
+  - `--format text` output changes too: `get`, `create`, `fork` and
+    `config limits` have the new names as keys, and the columns of `list` are ID,
+    name, storage region, primary regions, replica regions, size and URL.
+  - `db statistics --format json` spells the latency percentiles as bunny does
+    (`average`, `p50` instead of `Average`, `P50`), adds a `Unit` to each
+    chart, and has no `Diff`.
+  - Databases no longer show their group, engine version, `allow_attach` and
+    schema fields: v3 does not return them. `db list --group-id` is gone.
+  - `db v2 …` is gone. Use `db list/get/create/update/delete`.
+  - `db token generate-v2` and `revoke-v2` are gone. Use `db token mint` and
+    `invalidate`.
+  - `db delete --format json` returns the database's `Id` instead of its name.
+- `bunny-net-api` library, `database` module: the client methods and types for
+  databases, tokens, config, usage and live metrics are the v3 ones, without
+  version suffixes. The types of the endpoints that exist only in v1 (groups,
+  fork, restore, versions) moved to `database::v1`.
+
 ### Added
 
+- `hoppy db create --name … --storage-region … --primary-region …` creates a
+  database without a group. `--slug … --group …` still works.
+- `hoppy db update` changes a database's regions, and `hoppy db list` takes
+  `--search`, `--page`, `--per-page` and `--all`.
+- `hoppy db` works with scoped API keys, with two exceptions. `db group`, `fork`,
+  `restore`, `versions` and `create --group` still use v1, which rejects them
+  and has no replacement in v3. `db config` and `active-usage` take only the
+  account key.
 - `bunny-net-api` library: `recording::set_no_redact(bool)` turns off
   fixture redaction for the process without setting `HOPPY_NO_REDACT`.
   `hoppy --no-redact` now uses it instead of an `unsafe` `set_var`.
@@ -34,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   withholds a password or API key from a scoped key.
 - API errors sent with camelCase keys are shown instead of an empty message.
 - `script` errors include the HTTP status and bunny.net's error key.
+- `db live` and `db group live` print the IDs unchanged in JSON. They used to
+  turn `db_01HX…` into `Db01HX…`.
+- `db` errors from the v3 API show bunny.net's explanation instead of a JSON
+  document.
 - `stream video upload --resumable` no longer leaves an empty video behind
   when the library's API key cannot be read.
 

@@ -45,7 +45,7 @@ Available on every command (`global = true` in clap), not repeated per-subcomman
 | `shield` | container | Security (WAF/DDoS/rate-limit) |
 | `script` | container | Edge scripting |
 | `container` | container | Magic Containers |
-| `db` | container | bunny.net Database (libSQL) |
+| `db` | container | bunny.net Database (libSQL), API v3; `db group`, `fork`, `restore`, `versions` still v1 (iter-93) |
 | `logs` | container | CDN access logs + origin error logs (retrieval only) |
 | `auth` | leaf | Validate API key, show billing |
 | `statistics` | leaf | Account-level CDN stats |
@@ -298,12 +298,11 @@ Available on every command (`global = true` in clap), not repeated per-subcomman
 
 ## `db`
 
-`list`, `get`, `create`, `delete`, `fork`, `restore`, `versions`, `ping`, `statistics`, `usage`, `active-usage`, `live`, `v2` (subgroup), `group`, `token`, `config`
+`list`, `get`, `create`, `update`, `delete`, `fork`, `restore`, `versions`, `ping`, `statistics`, `usage`, `active-usage`, `live`, `group`, `token`, `config`
 
 - `group list|get|create|update|delete|stats|usage|live|generate-keys|invalidate-keys`
-- `token mint|invalidate|generate-v2|revoke-v2`
+- `token mint|invalidate`
 - `config show|limits|optimal|optimal-single`
-- `v2 list|get|create|update|delete`
 
 ## `logs`
 

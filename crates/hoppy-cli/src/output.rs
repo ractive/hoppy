@@ -310,7 +310,7 @@ pub fn print_mutation_result(
 
 /// Recursively rewrite all JSON object keys from snake_case / camelCase to
 /// PascalCase. Used to normalise raw API responses that ship with snake_case
-/// keys (e.g. the bunny.net Database v2 endpoints) so the CLI surface matches
+/// keys (e.g. the bunny.net Database v1 endpoints) so the CLI surface matches
 /// the PascalCase convention used by every other domain.
 pub fn pascalize_keys(value: &mut serde_json::Value) {
     match value {
@@ -370,6 +370,13 @@ fn to_pascal_case(s: &str) -> String {
 pub fn print_dynamic_pascal<T: Serialize>(item: &T, format: OutputFormat) {
     let mut value = serde_json::to_value(item).expect("failed to serialize for dynamic output");
     pascalize_keys(&mut value);
+    print_dynamic(&value, format);
+}
+
+/// Print arbitrary serde data with its keys as they are. Formats as described
+/// for [`print_dynamic_pascal`].
+pub fn print_dynamic<T: Serialize>(item: &T, format: OutputFormat) {
+    let value = serde_json::to_value(item).expect("failed to serialize for dynamic output");
     match format {
         OutputFormat::Json => {
             println!(

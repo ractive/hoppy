@@ -148,8 +148,8 @@ async fn db_results(opts: &ClientOpts<'_>, query: &str) -> Vec<ExtraResult> {
             return Vec::new();
         }
     };
-    match client.list_databases(None).await {
-        Ok(resp) => database_results(&resp.databases, query),
+    match client.list_all_databases(None).await {
+        Ok(dbs) => database_results(&dbs, query),
         Err(e) => {
             eprintln!("warning: could not search databases ({e:#})");
             Vec::new()

@@ -5618,64 +5618,98 @@ pub enum ContainerLogForwardingAction {
 
 #[derive(Subcommand)]
 pub enum DbAction {
-    /// List all databases (v1)
+    /// List databases
     List {
-        /// Filter by group ID
+        /// Filter by name (matches any part, ignores case)
         #[arg(long)]
-        group_id: Option<String>,
+        search: Option<String>,
+        /// Page number (1-based)
+        #[arg(long, conflicts_with = "all", value_parser = clap::value_parser!(u32).range(1..))]
+        page: Option<u32>,
+        /// Items per page (default 50, max 1000)
+        #[arg(long, conflicts_with = "all", value_parser = clap::value_parser!(u32).range(1..=1000))]
+        per_page: Option<u32>,
+        /// Automatically paginate through all available pages
+        #[arg(long)]
+        all: bool,
     },
-    /// Get a database (v1)
+    /// Get a database
     Get {
         /// Database ID (db_<ulid>) (positional or `--id`)
         #[command(flatten)]
         id: IdArg<String>,
     },
-    /// Create a database (v1).
+    /// Create a database.
     ///
     /// EXAMPLES:
-    ///   hoppy db create --slug my-app --group group_01HX...
+    ///   hoppy db create --name my-app --storage-region eu-west-1 --primary-region DE
     ///
-    /// Slug must be lowercase, start with a letter, max 16 chars
-    /// (`^[a-z][a-z0-9-]{0,15}$`). Longer slugs return "Internal error"
-    /// upstream (measured live 2026-08-13) — hoppy validates locally before
-    /// hitting the API.
+    /// `hoppy db config show` lists the regions. Region values are case-sensitive.
     Create {
-        /// Database slug (lowercase, max 16 chars, see --help)
+        /// Database name: lowercase letters, digits and '-', max 16 characters
+        #[arg(long, alias = "slug")]
+        name: String,
+        /// Storage region, where the data is kept at rest, e.g. `eu-west-1`
+        #[arg(long, required_unless_present = "group")]
+        storage_region: Option<String>,
+        /// Primary region (compute code, repeatable). Examples: DE, FR, AMS.
+        #[arg(
+            long = "primary-region",
+            value_name = "REGION",
+            required_unless_present = "group"
+        )]
+        primary_regions: Vec<String>,
+        /// Replica region (compute code, repeatable). Examples: UK, NY.
+        #[arg(long = "replicas-region", value_name = "REGION")]
+        replicas_regions: Vec<String>,
+        /// Create it in this empty group instead, with the group's regions.
+        /// Uses bunny's v1 API: see `hoppy db group --help`
         #[arg(
             long,
-            long_help = "Database slug — must match `^[a-z][a-z0-9-]{0,15}$`. \
-The bunny API returns an upstream 500 'Internal error' on longer slugs \
-(measured live 2026-08-13: 16 chars OK, 17+ fails). \
-Hoppy validates locally before the API call."
+            value_name = "GROUP_ID",
+            conflicts_with_all = ["storage_region", "primary_regions", "replicas_regions"]
         )]
-        slug: String,
-        /// Database group ID (group_<ulid>) to create the DB in
-        #[arg(long)]
-        group: String,
+        group: Option<String>,
     },
-    /// Delete a database (v1)
+    /// Change the regions of a database.
+    ///
+    /// Either flag replaces that whole region list. Values are compute codes
+    /// (DE, FR, AMS, …), see `hoppy db config show`.
+    Update {
+        /// Database ID (positional or `--id`)
+        #[command(flatten)]
+        id: IdArg<String>,
+        /// Primary region (compute code, repeatable). Replaces the list.
+        #[arg(long = "primary-region", value_name = "REGION")]
+        primary_regions: Vec<String>,
+        /// Replica region (compute code, repeatable). Replaces the list.
+        #[arg(long = "replicas-region", value_name = "REGION")]
+        replicas_regions: Vec<String>,
+    },
+    /// Delete a database
     Delete {
         /// Database ID (positional or `--id`)
         #[command(flatten)]
         id: IdArg<String>,
     },
-    /// Fork a database into a new slug (preview)
+    /// Fork a database to a new name (preview, v1 API).
+    ///
+    /// The fork lands in the source database's group. bunny allows one database
+    /// per group (seen 2026-12-23), so it can answer "You can only have one
+    /// database per namespace".
     Fork {
         /// Source database ID (positional or `--id`)
         #[command(flatten)]
         id: IdArg<String>,
-        /// New slug for the fork (same constraints as `db create --slug`,
-        /// max 16 chars — see `hoppy db create --help`)
+        /// Name for the fork (same rules as `db create --name`)
         #[arg(long)]
         target: String,
         /// Point-in-time to fork from (RFC 3339 date-time, e.g.
         /// 2026-07-10T12:00:00Z). Required by the API for a point-in-time fork.
-        /// The fork always lands in the source database's group — the API has
-        /// no destination-group control.
         #[arg(long)]
         date: String,
     },
-    /// Destructive: restore a database to a previous generation (preview)
+    /// Destructive: restore a database to a previous generation (preview, v1 API)
     Restore {
         /// Database ID (positional or `--id`)
         #[command(flatten)]
@@ -5684,7 +5718,7 @@ Hoppy validates locally before the API call."
         #[arg(long)]
         version: String,
     },
-    /// List database generation versions (preview)
+    /// List database generation versions (preview, v1 API)
     Versions {
         /// Database ID (positional or `--id`)
         #[command(flatten)]
@@ -5715,7 +5749,7 @@ Hoppy validates locally before the API call."
         #[arg(long, value_name = "PATH")]
         token_file: Option<String>,
     },
-    /// Get statistics for a database (v2)
+    /// Get statistics for a database
     Statistics {
         /// Database ID (positional or `--id`)
         #[command(flatten)]
@@ -5727,7 +5761,7 @@ Hoppy validates locally before the API call."
         #[arg(long)]
         to: String,
     },
-    /// Get aggregated usage for a database (v2)
+    /// Get aggregated usage for a database
     Usage {
         /// Database ID (positional or `--id`)
         #[command(flatten)]
@@ -5739,7 +5773,7 @@ Hoppy validates locally before the API call."
         #[arg(long)]
         to: String,
     },
-    /// Get account-level active database usage (v2)
+    /// Get account-level active database usage
     ActiveUsage,
     /// Get live metrics for one or more databases
     Live {
@@ -5747,12 +5781,12 @@ Hoppy validates locally before the API call."
         #[arg(long = "id", value_name = "DB_ID")]
         ids: Vec<String>,
     },
-    /// v2 endpoints (gated; some are broken upstream)
-    V2 {
-        #[command(subcommand)]
-        action: DbV2Action,
-    },
-    /// Manage database groups
+    /// Manage database groups (v1 API).
+    ///
+    /// `db create` puts each database in a group of its own, so groups are only
+    /// needed to name one or to mint tokens for it. bunny dropped them from its
+    /// current API: these commands use v1, which rejects scoped API keys and may
+    /// stop working. The same goes for `db fork`, `restore` and `versions`.
     Group {
         #[command(subcommand)]
         action: DbGroupAction,
@@ -5766,71 +5800,6 @@ Hoppy validates locally before the API call."
     Config {
         #[command(subcommand)]
         action: DbConfigAction,
-    },
-}
-
-#[derive(Subcommand)]
-pub enum DbV2Action {
-    /// List databases (v2)
-    List {
-        /// Page number (1-based)
-        #[arg(long, conflicts_with = "all")]
-        page: Option<u32>,
-        /// Items per page
-        #[arg(long, conflicts_with = "all")]
-        per_page: Option<u32>,
-        /// Filter by name
-        #[arg(long)]
-        search: Option<String>,
-        /// Automatically paginate through all available pages
-        #[arg(long)]
-        all: bool,
-    },
-    /// Get a database (v2)
-    Get {
-        /// Database ID (positional or `--id`)
-        #[command(flatten)]
-        id: IdArg<String>,
-    },
-    /// Create a database (v2). NOTE: returns 500 upstream as of 2026-05-05.
-    ///
-    /// long_help: storage-region uses flat regions (eu-west-1, us-east-1).
-    /// primary-region/replicas-region use compute codes (DE, FR, AMS, …).
-    Create {
-        /// Display name for the database.
-        #[arg(long)]
-        name: String,
-        /// Storage region, e.g. `eu-west-1` (see `db config show`)
-        #[arg(long)]
-        storage_region: String,
-        /// Primary region (compute code, repeatable). Examples: DE, FR, AMS.
-        #[arg(long = "primary-region", value_name = "REGION")]
-        primary_regions: Vec<String>,
-        /// Replica region (compute code, repeatable). Examples: UK, NY.
-        #[arg(long = "replicas-region", value_name = "REGION")]
-        replicas_regions: Vec<String>,
-    },
-    /// Update a database (v2).
-    ///
-    /// long_help: primary-region/replicas-region use compute codes (DE, FR,
-    /// AMS, …). Supplying either flag replaces that whole region list; omit
-    /// both to change nothing.
-    Update {
-        /// Database ID (positional or `--id`)
-        #[command(flatten)]
-        id: IdArg<String>,
-        /// Primary region (compute code, repeatable). Replaces the list.
-        #[arg(long = "primary-region", value_name = "REGION")]
-        primary_regions: Vec<String>,
-        /// Replica region (compute code, repeatable). Replaces the list.
-        #[arg(long = "replicas-region", value_name = "REGION")]
-        replicas_regions: Vec<String>,
-    },
-    /// Delete a database (v2)
-    Delete {
-        /// Database ID (positional or `--id`)
-        #[command(flatten)]
-        id: IdArg<String>,
     },
 }
 
@@ -5853,7 +5822,7 @@ pub enum DbGroupAction {
     /// long_help: storage-region uses flat regions (eu-west-1, us-east-1).
     /// primary-region/replicas-region use compute codes (DE, FR, AMS, UK, …).
     /// hoppy validates all three, case-sensitively, against the live
-    /// vocabulary from `GET /v1/config` before sending the create request —
+    /// vocabulary from `GET /v3/config` before sending the create request —
     /// an unknown or wrongly-cased value fails locally with the valid list
     /// (and a did-you-mean on casing-only mismatches) instead of an upstream
     /// JSON-schema dump or a 500.
@@ -5954,7 +5923,7 @@ pub enum DbGroupAction {
 
 #[derive(Subcommand)]
 pub enum DbTokenAction {
-    /// Mint a JWT for a database (v1).
+    /// Mint a JWT for a database.
     ///
     /// EXAMPLES:
     ///   hoppy db token mint --db-id db_01HX... --authorization full-access
@@ -5973,26 +5942,8 @@ pub enum DbTokenAction {
         #[arg(long)]
         expires_at: Option<String>,
     },
-    /// Invalidate every auth token for a database (v1)
+    /// Invalidate every auth token for a database
     Invalidate {
-        /// Database ID (db_<ulid>)
-        #[arg(long)]
-        db_id: String,
-    },
-    /// Mint a JWT for a database (v2)
-    GenerateV2 {
-        /// Database ID (db_<ulid>)
-        #[arg(long)]
-        db_id: String,
-        /// Token scope: full-access or read-only
-        #[arg(long, value_enum, default_value_t = TokenAuthorization::FullAccess)]
-        authorization: TokenAuthorization,
-        /// Optional expiry timestamp (RFC 3339)
-        #[arg(long)]
-        expires_at: Option<String>,
-    },
-    /// Revoke every auth token for a database (v2)
-    RevokeV2 {
         /// Database ID (db_<ulid>)
         #[arg(long)]
         db_id: String,

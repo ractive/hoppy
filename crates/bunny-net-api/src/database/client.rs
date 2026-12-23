@@ -13,20 +13,12 @@ use crate::recording::debug::{format_debug_body, print_debug_request_body};
 use crate::recording::{capture_request, maybe_record_response};
 
 use super::types::{
-    ActiveStatsResponse, CreateDatabaseGroupPayload, CreateDatabaseGroupResponse,
-    CreateDatabasePayload, CreateDatabaseResponse, CreateDatabaseV2Payload,
-    CreateDatabaseV2Response, DeleteDatabaseResponse, DeletedDatabaseV2Response,
-    DeletedGroupResponse, ForkDatabasePayload, ForkDatabaseResponse,
-    GenerateTokenDatabaseGroupPayload, GenerateTokenDatabasePayload,
-    GenerateTokenDatabaseV2Payload, GenerateTokenResponse, LimitsResponse, ListConfigResponse,
-    ListDatabaseGroupResponse, ListDatabaseResponse, ListDatabaseV2Response,
-    ListVersionsDatabasePayload, ListVersionsResponse, LiveMetricsForDBResponse,
-    LiveMetricsForGroupResponse, OptimalConfigResponse, OptimalSingleConfigResponse, PingResult,
-    ReadDatabaseGroupResponse, ReadDatabaseResponse, ReadDatabaseV2Response,
-    RestoreDatabaseResponse, RestoreVersionDatabasePayload, StatsResponse,
-    UpdateDatabaseGroupPayload, UpdateDatabaseGroupResponse, UpdateDatabaseV2Payload,
-    UpdateDatabaseV2Response, UsageResponse,
+    ActiveUsage, Config, CreateDatabase, Database, DatabaseEnvelope, DatabaseIdResponse,
+    DatabaseStatistics, DatabaseUsage, GenerateToken, GeneratedToken, Limits,
+    ListDatabasesResponse, LiveMetrics, OptimalConfig, OptimalSingleConfig, PingResult, Problem,
+    UpdateDatabase,
 };
+use super::v1;
 
 const BASE_URL: &str = "https://api.bunny.net/database";
 
@@ -155,91 +147,198 @@ impl DatabaseClient {
             serde_json::from_slice(&bytes)
                 .with_context(|| format!("deserialising response (HTTP {status}): {body}"))
         } else {
-            bail!("HTTP {status}: {}", String::from_utf8_lossy(&bytes));
+            Err(response_error(status, &bytes))
         }
     }
 
     /// Drop the response body but check for a non-2xx status. Used by the
-    /// `204 No Content` invalidate endpoints.
+    /// `204 No Content` endpoints.
     async fn check_status(&self, resp: reqwest::Response) -> Result<()> {
         let (status, bytes) = self.read_body(resp).await?;
         if status.is_success() {
             Ok(())
         } else {
-            bail!("HTTP {status}: {}", String::from_utf8_lossy(&bytes));
+            Err(response_error(status, &bytes))
         }
+    }
+
+    async fn get<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T> {
+        let url = format!("{}{path}", self.base_url);
+        let resp = self
+            .send(self.auth(self.http.get(&url)).query(query))
+            .await?;
+        self.parse_response(resp).await
     }
 
     // -----------------------------------------------------------------------
     // Config
     // -----------------------------------------------------------------------
 
-    pub async fn get_config(&self) -> Result<ListConfigResponse> {
-        let url = format!("{}/v1/config", self.base_url);
-        let resp = self.send(self.auth(self.http.get(&url))).await?;
-        self.parse_response(resp).await
+    /// `GET /v3/config`: the regions available to the account.
+    pub async fn get_config(&self) -> Result<Config> {
+        self.get("/v3/config", &[]).await
     }
 
-    pub async fn get_config_limits(&self) -> Result<LimitsResponse> {
-        let url = format!("{}/v1/config/limits", self.base_url);
-        let resp = self.send(self.auth(self.http.get(&url))).await?;
-        self.parse_response(resp).await
+    pub async fn get_config_limits(&self) -> Result<Limits> {
+        self.get("/v3/config/limits", &[]).await
     }
 
-    /// `GET /v1/config/optimal` — multi-region recommendation.
-    ///
-    /// The spec marks `cdn_server_token` as a required query parameter; omitting
-    /// it makes bunny.net return HTTP 400.
-    pub async fn get_optimal(&self, cdn_server_token: &str) -> Result<OptimalConfigResponse> {
-        let url = format!("{}/v1/config/optimal", self.base_url);
-        let rb = self
-            .auth(self.http.get(&url))
-            .query(&[("cdn_server_token", cdn_server_token)]);
-        let resp = self.send(rb).await?;
-        self.parse_response(resp).await
+    /// `GET /v3/config/optimal`: multi-region recommendation for the CDN
+    /// server the token names.
+    pub async fn get_optimal(&self, cdn_server_token: &str) -> Result<OptimalConfig> {
+        self.get(
+            "/v3/config/optimal",
+            &[("cdnServerToken", cdn_server_token)],
+        )
+        .await
     }
 
-    /// `GET /v1/config/optimal_single` — single-region recommendation.
-    ///
-    /// Like [`get_optimal`](Self::get_optimal), the spec requires the
-    /// `cdn_server_token` query parameter.
-    pub async fn get_optimal_single(
+    /// `GET /v3/config/optimal_single`: single-region recommendation.
+    pub async fn get_optimal_single(&self, cdn_server_token: &str) -> Result<OptimalSingleConfig> {
+        self.get(
+            "/v3/config/optimal_single",
+            &[("cdnServerToken", cdn_server_token)],
+        )
+        .await
+    }
+
+    // -----------------------------------------------------------------------
+    // Databases
+    // -----------------------------------------------------------------------
+
+    /// One page of databases. `page` starts at 1; `per_page` is 1 to 1000 and
+    /// defaults to 50. `search` matches part of the name, ignoring case.
+    pub async fn list_databases(
         &self,
-        cdn_server_token: &str,
-    ) -> Result<OptimalSingleConfigResponse> {
-        let url = format!("{}/v1/config/optimal_single", self.base_url);
-        let rb = self
-            .auth(self.http.get(&url))
-            .query(&[("cdn_server_token", cdn_server_token)]);
-        let resp = self.send(rb).await?;
-        self.parse_response(resp).await
-    }
-
-    // -----------------------------------------------------------------------
-    // Database (v1)
-    // -----------------------------------------------------------------------
-
-    pub async fn list_databases(&self, group_id: Option<&str>) -> Result<ListDatabaseResponse> {
-        let url = format!("{}/v1/databases", self.base_url);
-        let mut rb = self.auth(self.http.get(&url));
-        if let Some(g) = group_id {
-            rb = rb.query(&[("group_id", g)]);
+        page: u32,
+        per_page: Option<u32>,
+        search: Option<&str>,
+    ) -> Result<ListDatabasesResponse> {
+        let page = page.to_string();
+        let per_page = per_page.map(|n| n.to_string());
+        let mut query = vec![("page", page.as_str())];
+        if let Some(n) = &per_page {
+            query.push(("perPage", n));
         }
-        let resp = self.send(rb).await?;
-        self.parse_response(resp).await
+        if let Some(s) = search {
+            query.push(("search", s));
+        }
+        self.get("/v3/databases", &query).await
     }
 
-    pub async fn get_database(&self, db_id: &str) -> Result<ReadDatabaseResponse> {
+    /// Every database, over as many pages as it takes.
+    pub async fn list_all_databases(&self, search: Option<&str>) -> Result<Vec<Database>> {
+        const PER_PAGE: u32 = 1000;
+        let mut all = Vec::new();
+        for page in 1.. {
+            let resp = self.list_databases(page, Some(PER_PAGE), search).await?;
+            let done = !resp.has_more_items || resp.items.is_empty();
+            all.extend(resp.items);
+            if done {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    pub async fn get_database(&self, db_id: &str) -> Result<Database> {
+        let path = format!("/v3/databases/{}", Self::encode(db_id));
+        Ok(self.get::<DatabaseEnvelope>(&path, &[]).await?.db)
+    }
+
+    /// Create a database and return its ID.
+    pub async fn create_database(&self, body: &CreateDatabase) -> Result<String> {
+        let url = format!("{}/v3/databases", self.base_url);
+        let resp = self
+            .send(self.auth(self.http.post(&url)).json(body))
+            .await?;
+        Ok(self.parse_response::<DatabaseIdResponse>(resp).await?.db_id)
+    }
+
+    pub async fn update_database(&self, db_id: &str, body: &UpdateDatabase) -> Result<Database> {
         let id = Self::encode(db_id);
-        let url = format!("{}/v1/databases/{id}", self.base_url);
-        let resp = self.send(self.auth(self.http.get(&url))).await?;
+        let url = format!("{}/v3/databases/{id}", self.base_url);
+        let resp = self
+            .send(self.auth(self.http.patch(&url)).json(body))
+            .await?;
+        Ok(self.parse_response::<DatabaseEnvelope>(resp).await?.db)
+    }
+
+    /// Delete a database and return its ID.
+    pub async fn delete_database(&self, db_id: &str) -> Result<String> {
+        let id = Self::encode(db_id);
+        let url = format!("{}/v3/databases/{id}", self.base_url);
+        let resp = self.send(self.auth(self.http.delete(&url))).await?;
+        Ok(self.parse_response::<DatabaseIdResponse>(resp).await?.db_id)
+    }
+
+    pub async fn get_active_usage(&self) -> Result<ActiveUsage> {
+        self.get("/v3/databases/active_usage", &[]).await
+    }
+
+    pub async fn get_database_statistics(
+        &self,
+        db_id: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<DatabaseStatistics> {
+        let path = format!("/v3/databases/{}/statistics", Self::encode(db_id));
+        self.get(&path, &[("from", from), ("to", to)]).await
+    }
+
+    pub async fn get_database_usage(
+        &self,
+        db_id: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<DatabaseUsage> {
+        let path = format!("/v3/databases/{}/usage", Self::encode(db_id));
+        self.get(&path, &[("from", from), ("to", to)]).await
+    }
+
+    pub async fn generate_database_token(
+        &self,
+        db_id: &str,
+        body: &GenerateToken,
+    ) -> Result<GeneratedToken> {
+        let id = Self::encode(db_id);
+        let url = format!("{}/v3/databases/{id}/auth/generate", self.base_url);
+        let resp = self.send(self.auth(self.http.put(&url)).json(body)).await?;
         self.parse_response(resp).await
     }
 
-    pub async fn create_database(
+    /// Revoke every token of the database.
+    pub async fn revoke_database_tokens(&self, db_id: &str) -> Result<()> {
+        let id = Self::encode(db_id);
+        let url = format!("{}/v3/databases/{id}/auth/revoke", self.base_url);
+        let resp = self.send(self.auth(self.http.post(&url))).await?;
+        self.check_status(resp).await
+    }
+
+    /// Where each database is loaded right now (1 to 250 IDs).
+    pub async fn live_metrics(&self, db_ids: &[String]) -> Result<LiveMetrics> {
+        let url = format!("{}/v3/live/live_db", self.base_url);
+        let body = serde_json::json!({ "DbIds": db_ids });
+        let resp = self
+            .send(self.auth(self.http.post(&url)).json(&body))
+            .await?;
+        self.parse_response(resp).await
+    }
+
+    // -----------------------------------------------------------------------
+    // v1 only: no replacement in v3, and no support for scoped keys
+    // -----------------------------------------------------------------------
+
+    /// `POST /v1/databases`: create a database in an existing group. bunny
+    /// allows one database per group.
+    pub async fn create_database_in_group(
         &self,
-        body: &CreateDatabasePayload,
-    ) -> Result<CreateDatabaseResponse> {
+        body: &v1::CreateDatabasePayload,
+    ) -> Result<v1::CreateDatabaseResponse> {
         let url = format!("{}/v1/databases", self.base_url);
         let resp = self
             .send(self.auth(self.http.post(&url)).json(body))
@@ -247,18 +346,11 @@ impl DatabaseClient {
         self.parse_response(resp).await
     }
 
-    pub async fn delete_database(&self, db_id: &str) -> Result<DeleteDatabaseResponse> {
-        let id = Self::encode(db_id);
-        let url = format!("{}/v1/databases/{id}", self.base_url);
-        let resp = self.send(self.auth(self.http.delete(&url))).await?;
-        self.parse_response(resp).await
-    }
-
     pub async fn fork_database(
         &self,
         db_id: &str,
-        body: &ForkDatabasePayload,
-    ) -> Result<ForkDatabaseResponse> {
+        body: &v1::ForkDatabasePayload,
+    ) -> Result<v1::ForkDatabaseResponse> {
         let id = Self::encode(db_id);
         let url = format!("{}/v1/databases/{id}/fork", self.base_url);
         let resp = self
@@ -270,8 +362,8 @@ impl DatabaseClient {
     pub async fn restore_database(
         &self,
         db_id: &str,
-        body: &RestoreVersionDatabasePayload,
-    ) -> Result<RestoreDatabaseResponse> {
+        body: &v1::RestoreVersionDatabasePayload,
+    ) -> Result<v1::RestoreDatabaseResponse> {
         let id = Self::encode(db_id);
         let url = format!("{}/v1/databases/{id}/restore", self.base_url);
         let resp = self
@@ -283,8 +375,8 @@ impl DatabaseClient {
     pub async fn list_database_versions(
         &self,
         db_id: &str,
-        body: &ListVersionsDatabasePayload,
-    ) -> Result<ListVersionsResponse> {
+        body: &v1::ListVersionsDatabasePayload,
+    ) -> Result<v1::ListVersionsResponse> {
         let id = Self::encode(db_id);
         let url = format!("{}/v1/databases/{id}/list_versions", self.base_url);
         let resp = self
@@ -293,146 +385,7 @@ impl DatabaseClient {
         self.parse_response(resp).await
     }
 
-    pub async fn mint_database_token(
-        &self,
-        db_id: &str,
-        body: &GenerateTokenDatabasePayload,
-    ) -> Result<GenerateTokenResponse> {
-        let id = Self::encode(db_id);
-        let url = format!("{}/v1/databases/{id}/auth/tokens", self.base_url);
-        let resp = self
-            .send(self.auth(self.http.post(&url)).json(body))
-            .await?;
-        self.parse_response(resp).await
-    }
-
-    pub async fn invalidate_database_keys(&self, db_id: &str) -> Result<()> {
-        let id = Self::encode(db_id);
-        let url = format!("{}/v1/databases/{id}/auth/invalidate", self.base_url);
-        let resp = self.send(self.auth(self.http.post(&url))).await?;
-        self.check_status(resp).await
-    }
-
-    // -----------------------------------------------------------------------
-    // Database (v2)
-    // -----------------------------------------------------------------------
-
-    pub async fn list_databases_v2(
-        &self,
-        page: u32,
-        per_page: Option<u32>,
-        search: Option<&str>,
-    ) -> Result<ListDatabaseV2Response> {
-        let url = format!("{}/v2/databases", self.base_url);
-        let mut rb = self.auth(self.http.get(&url));
-        rb = rb.query(&[("page", page.to_string())]);
-        if let Some(n) = per_page {
-            rb = rb.query(&[("per_page", n.to_string())]);
-        }
-        if let Some(s) = search {
-            rb = rb.query(&[("search", s)]);
-        }
-        let resp = self.send(rb).await?;
-        self.parse_response(resp).await
-    }
-
-    pub async fn get_database_v2(&self, db_id: &str) -> Result<ReadDatabaseV2Response> {
-        let id = Self::encode(db_id);
-        let url = format!("{}/v2/databases/{id}", self.base_url);
-        let resp = self.send(self.auth(self.http.get(&url))).await?;
-        self.parse_response(resp).await
-    }
-
-    pub async fn create_database_v2(
-        &self,
-        body: &CreateDatabaseV2Payload,
-    ) -> Result<CreateDatabaseV2Response> {
-        let url = format!("{}/v2/databases", self.base_url);
-        let resp = self
-            .send(self.auth(self.http.post(&url)).json(body))
-            .await?;
-        self.parse_response(resp).await
-    }
-
-    pub async fn delete_database_v2(&self, db_id: &str) -> Result<DeletedDatabaseV2Response> {
-        let id = Self::encode(db_id);
-        let url = format!("{}/v2/databases/{id}", self.base_url);
-        let resp = self.send(self.auth(self.http.delete(&url))).await?;
-        self.parse_response(resp).await
-    }
-
-    pub async fn update_database_v2(
-        &self,
-        db_id: &str,
-        body: &UpdateDatabaseV2Payload,
-    ) -> Result<UpdateDatabaseV2Response> {
-        let id = Self::encode(db_id);
-        let url = format!("{}/v2/databases/{id}", self.base_url);
-        let resp = self
-            .send(self.auth(self.http.patch(&url)).json(body))
-            .await?;
-        self.parse_response(resp).await
-    }
-
-    pub async fn get_active_usage_v2(&self) -> Result<ActiveStatsResponse> {
-        let url = format!("{}/v2/databases/active_usage", self.base_url);
-        let resp = self.send(self.auth(self.http.get(&url))).await?;
-        self.parse_response(resp).await
-    }
-
-    pub async fn get_database_statistics_v2(
-        &self,
-        db_id: &str,
-        from: &str,
-        to: &str,
-    ) -> Result<StatsResponse> {
-        let id = Self::encode(db_id);
-        let url = format!("{}/v2/databases/{id}/statistics", self.base_url);
-        let rb = self
-            .auth(self.http.get(&url))
-            .query(&[("from", from), ("to", to)]);
-        let resp = self.send(rb).await?;
-        self.parse_response(resp).await
-    }
-
-    pub async fn get_database_usage_v2(
-        &self,
-        db_id: &str,
-        from: &str,
-        to: &str,
-    ) -> Result<UsageResponse> {
-        let id = Self::encode(db_id);
-        let url = format!("{}/v2/databases/{id}/usage", self.base_url);
-        let rb = self
-            .auth(self.http.get(&url))
-            .query(&[("from", from), ("to", to)]);
-        let resp = self.send(rb).await?;
-        self.parse_response(resp).await
-    }
-
-    pub async fn mint_database_token_v2(
-        &self,
-        db_id: &str,
-        body: &GenerateTokenDatabaseV2Payload,
-    ) -> Result<GenerateTokenResponse> {
-        let id = Self::encode(db_id);
-        let url = format!("{}/v2/databases/{id}/auth/generate", self.base_url);
-        let resp = self.send(self.auth(self.http.put(&url)).json(body)).await?;
-        self.parse_response(resp).await
-    }
-
-    pub async fn revoke_database_token_v2(&self, db_id: &str) -> Result<()> {
-        let id = Self::encode(db_id);
-        let url = format!("{}/v2/databases/{id}/auth/revoke", self.base_url);
-        let resp = self.send(self.auth(self.http.post(&url))).await?;
-        self.check_status(resp).await
-    }
-
-    // -----------------------------------------------------------------------
-    // DatabaseGroup
-    // -----------------------------------------------------------------------
-
-    pub async fn list_groups(&self, search: Option<&str>) -> Result<ListDatabaseGroupResponse> {
+    pub async fn list_groups(&self, search: Option<&str>) -> Result<v1::ListDatabaseGroupResponse> {
         let url = format!("{}/v1/groups", self.base_url);
         let mut rb = self.auth(self.http.get(&url));
         if let Some(s) = search {
@@ -442,7 +395,7 @@ impl DatabaseClient {
         self.parse_response(resp).await
     }
 
-    pub async fn get_group(&self, group_id: &str) -> Result<ReadDatabaseGroupResponse> {
+    pub async fn get_group(&self, group_id: &str) -> Result<v1::ReadDatabaseGroupResponse> {
         let id = Self::encode(group_id);
         let url = format!("{}/v1/groups/{id}", self.base_url);
         let resp = self.send(self.auth(self.http.get(&url))).await?;
@@ -451,8 +404,8 @@ impl DatabaseClient {
 
     pub async fn create_group(
         &self,
-        body: &CreateDatabaseGroupPayload,
-    ) -> Result<CreateDatabaseGroupResponse> {
+        body: &v1::CreateDatabaseGroupPayload,
+    ) -> Result<v1::CreateDatabaseGroupResponse> {
         let url = format!("{}/v1/groups", self.base_url);
         let resp = self
             .send(self.auth(self.http.post(&url)).json(body))
@@ -463,8 +416,8 @@ impl DatabaseClient {
     pub async fn update_group(
         &self,
         group_id: &str,
-        body: &UpdateDatabaseGroupPayload,
-    ) -> Result<UpdateDatabaseGroupResponse> {
+        body: &v1::UpdateDatabaseGroupPayload,
+    ) -> Result<v1::UpdateDatabaseGroupResponse> {
         let id = Self::encode(group_id);
         let url = format!("{}/v1/groups/{id}", self.base_url);
         let resp = self
@@ -473,7 +426,7 @@ impl DatabaseClient {
         self.parse_response(resp).await
     }
 
-    pub async fn delete_group(&self, group_id: &str) -> Result<DeletedGroupResponse> {
+    pub async fn delete_group(&self, group_id: &str) -> Result<v1::DeletedGroupResponse> {
         let id = Self::encode(group_id);
         let url = format!("{}/v1/groups/{id}", self.base_url);
         let resp = self.send(self.auth(self.http.delete(&url))).await?;
@@ -485,7 +438,7 @@ impl DatabaseClient {
         group_id: &str,
         from: &str,
         to: &str,
-    ) -> Result<StatsResponse> {
+    ) -> Result<v1::StatsResponse> {
         let id = Self::encode(group_id);
         let url = format!("{}/v1/groups/{id}/stats", self.base_url);
         let rb = self
@@ -500,7 +453,7 @@ impl DatabaseClient {
         group_id: &str,
         from: &str,
         to: &str,
-    ) -> Result<UsageResponse> {
+    ) -> Result<v1::UsageResponse> {
         let id = Self::encode(group_id);
         let url = format!("{}/v1/groups/{id}/aggregated_usage", self.base_url);
         let rb = self
@@ -513,8 +466,8 @@ impl DatabaseClient {
     pub async fn generate_group_keys(
         &self,
         group_id: &str,
-        body: &GenerateTokenDatabaseGroupPayload,
-    ) -> Result<GenerateTokenResponse> {
+        body: &v1::GenerateTokenDatabaseGroupPayload,
+    ) -> Result<v1::GenerateTokenResponse> {
         let id = Self::encode(group_id);
         let url = format!("{}/v1/groups/{id}/auth/generate", self.base_url);
         let resp = self
@@ -530,29 +483,12 @@ impl DatabaseClient {
         self.check_status(resp).await
     }
 
-    // -----------------------------------------------------------------------
-    // Live metrics (custom request headers)
-    // -----------------------------------------------------------------------
-
-    /// Live DB metrics. The bunny API expects a comma-joined list of database
-    /// IDs in the `db-ids` request header (non-standard).
-    pub async fn live_metrics_db(&self, db_ids: &[String]) -> Result<LiveMetricsForDBResponse> {
-        let url = format!("{}/v1/live/live_db", self.base_url);
-        let body = serde_json::json!({ "db_ids": db_ids });
-        let rb = self
-            .auth(self.http.post(&url))
-            .header("db-ids", db_ids.join(","))
-            .json(&body);
-        let resp = self.send(rb).await?;
-        self.parse_response(resp).await
-    }
-
     /// Live group metrics. The bunny API expects a comma-joined list of group
     /// IDs in the `group-ids` request header (non-standard).
     pub async fn live_metrics_group(
         &self,
         group_ids: &[String],
-    ) -> Result<LiveMetricsForGroupResponse> {
+    ) -> Result<v1::LiveMetricsForGroupResponse> {
         let url = format!("{}/v1/live/live_group", self.base_url);
         let body = serde_json::json!({ "group_ids": group_ids });
         let rb = self
@@ -635,6 +571,15 @@ impl DatabaseClient {
                 error: Some(format!("request failed: {e}")),
             },
         }
+    }
+}
+
+/// Error for a non-2xx answer: v3 sends problem details, v1 `{"error": …}`,
+/// which is kept as it is.
+fn response_error(status: reqwest::StatusCode, body: &[u8]) -> anyhow::Error {
+    match serde_json::from_slice::<Problem>(body) {
+        Ok(problem) => anyhow::anyhow!("HTTP {status}: {}", problem.message()),
+        Err(_) => anyhow::anyhow!("HTTP {status}: {}", String::from_utf8_lossy(body)),
     }
 }
 

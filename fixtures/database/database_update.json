@@ -1,0 +1,20 @@
+{
+  "Db": {
+    "Name": "my-app",
+    "Id": "db_01HX0000000000000000000001",
+    "Url": "libsql://01HX0000000000000000000001-my-app.lite.bunnydb.net/",
+    "BlockReads": false,
+    "BlockWrites": false,
+    "SizeMaxBytes": 1024000000,
+    "CurrentSizeBytes": 16384,
+    "StorageRegion": "eu-west-1",
+    "PrimaryRegions": [
+      "DE",
+      "FR"
+    ],
+    "ReplicasRegions": [
+      "UK",
+      "NY"
+    ]
+  }
+}

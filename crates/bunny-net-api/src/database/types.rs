@@ -1,304 +1,37 @@
-//! Types for the bunny.net Database control-plane API.
+//! Types for the bunny.net Database control-plane API, v3.
 //!
-//! Captured from `specs/database.json` (API spec version 0.0.144, 2026-10-23).
-//! v1 and v2 are exposed as parallel types (`Database` vs `Database2`,
-//! `CreateDatabasePayload` vs `CreateDatabaseV2Payload`, etc.) within this
-//! single module — unifying them would silently lose fields one side or the
-//! other doesn't model.
+//! Captured from `specs/database.json` (API spec version 1.0.3, 2026-12-22).
+//! Groups, fork, restore and version listing exist only in v1; their types are
+//! in [`super::v1`].
 //!
 //! Region taxonomy:
-//! - `storage_region` — flat storage region (e.g. `eu-west-1`). Modelled as
-//!   `String` for forward-compat (bunny adds them silently).
-//! - `primary_regions` / `replicas_regions` — compute region codes
-//!   (e.g. `DE`, `AT`, `AMS`). Also modelled as `String` for the same reason.
+//! - `storage_region`: flat storage region (e.g. `eu-west-1`).
+//! - `primary_regions` / `replicas_regions`: compute region codes (e.g. `DE`,
+//!   `AT`, `AMS`).
+//!
+//! Regions, region groups and chart units are enums in the spec but `String`
+//! here, because bunny adds values silently.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
-// Authorization (token scope)
-// ---------------------------------------------------------------------------
-
-/// Scope of an auth-token. Spec defines two values; serialised as kebab-case.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Authorization {
-    FullAccess,
-    ReadOnly,
-    /// A scope this client does not model yet (forward-compat; the raw string
-    /// is not preserved, so never send this back).
-    #[serde(other, skip_serializing)]
-    Unknown,
-}
-
-// ---------------------------------------------------------------------------
-// Identifiers
-// ---------------------------------------------------------------------------
-//
-// `DatabaseId` and `DatabaseGroupId` are stringly-typed in the spec
-// (`db_<ulid>` / `group_<ulid>`). We use `String` directly rather than
-// newtypes to keep the API surface ergonomic for callers.
-
-// ---------------------------------------------------------------------------
-// Database (v1)
+// Database
 // ---------------------------------------------------------------------------
 
 /// A bunny.net Database (libSQL).
 ///
-/// Returned by v1 endpoints (`GET /v1/databases`, `GET /v1/databases/{db_id}`,
-/// `POST /v1/databases`). The `url` field is the libSQL data-plane URL —
-/// preserve casing AND trailing slash exactly when passing it to libSQL
-/// clients (some reject normalised URLs).
+/// `url` is the libSQL data-plane URL. Preserve casing AND trailing slash
+/// exactly when passing it to libSQL clients (some reject normalised URLs).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 pub struct Database {
-    pub name: String,
     pub id: String,
+    pub name: String,
     pub url: String,
     pub block_reads: bool,
     pub block_writes: bool,
-    pub allow_attach: bool,
-    pub group_id: String,
-    pub group_name: String,
-    pub is_schema: bool,
-    /// Parent database whose schema this database inherits, if any.
-    #[serde(default)]
-    pub schema: Option<String>,
-    pub version: String,
-    pub size_max: String,
-    pub current_size: String,
-}
-
-/// Wrapper for `POST /v1/databases` response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateDatabaseResponse {
-    pub database: Database,
-}
-
-/// Wrapper for `GET /v1/databases/{db_id}` response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReadDatabaseResponse {
-    pub database: Database,
-}
-
-/// Wrapper for `GET /v1/databases` response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListDatabaseResponse {
-    pub databases: Vec<Database>,
-}
-
-/// Wrapper for `DELETE /v1/databases/{db_id}` response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeleteDatabaseResponse {
-    pub database: String,
-}
-
-// ---------------------------------------------------------------------------
-// Database group
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DatabaseGroup {
-    pub id: String,
-    pub name: String,
-    pub storage_region: String,
-    pub primary_regions: Vec<String>,
-    pub replicas_regions: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateDatabaseGroupResponse {
-    pub group: DatabaseGroup,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReadDatabaseGroupResponse {
-    pub group: DatabaseGroup,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListDatabaseGroupResponse {
-    pub groups: Vec<DatabaseGroup>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeletedGroupResponse {
-    pub group: DatabaseGroup,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpdateDatabaseGroupResponse {
-    pub group: DatabaseGroup,
-}
-
-// ---------------------------------------------------------------------------
-// Request bodies (v1)
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize)]
-pub struct CreateDatabasePayload {
-    pub slug: String,
-    pub group: String,
-}
-
-impl CreateDatabasePayload {
-    pub fn new(slug: impl Into<String>, group: impl Into<String>) -> Self {
-        Self {
-            slug: slug.into(),
-            group: group.into(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct CreateDatabaseGroupPayload {
-    pub display_name: String,
-    pub storage_region: String,
-    pub primary_regions: Vec<String>,
-    pub replicas_regions: Vec<String>,
-}
-
-impl CreateDatabaseGroupPayload {
-    pub fn new(
-        display_name: impl Into<String>,
-        storage_region: impl Into<String>,
-        primary_regions: Vec<String>,
-        replicas_regions: Vec<String>,
-    ) -> Self {
-        Self {
-            display_name: display_name.into(),
-            storage_region: storage_region.into(),
-            primary_regions,
-            replicas_regions,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct UpdateDatabaseGroupPayload {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
-    /// Primary compute region codes (e.g. `DE`, `FR`). Sent only when set.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub primary_regions: Option<Vec<String>>,
-    /// Replica compute region codes (e.g. `UK`, `NY`). Sent only when set.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub replicas_regions: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct GenerateTokenDatabasePayload {
-    pub authorization: Authorization,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<String>,
-}
-
-impl GenerateTokenDatabasePayload {
-    pub fn new(authorization: Authorization) -> Self {
-        Self {
-            authorization,
-            expires_at: None,
-        }
-    }
-    pub fn expires_at(mut self, ts: impl Into<String>) -> Self {
-        self.expires_at = Some(ts.into());
-        self
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct GenerateTokenDatabaseGroupPayload {
-    pub authorization: Authorization,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<String>,
-}
-
-impl GenerateTokenDatabaseGroupPayload {
-    pub fn new(authorization: Authorization) -> Self {
-        Self {
-            authorization,
-            expires_at: None,
-        }
-    }
-    pub fn expires_at(mut self, ts: impl Into<String>) -> Self {
-        self.expires_at = Some(ts.into());
-        self
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GenerateTokenResponse {
-    pub token: String,
-    #[serde(default)]
-    pub expires_at: Option<String>,
-}
-
-/// Body for `POST /v1/databases/{db_id}/fork`.
-///
-/// The spec requires `{slug, date}` — a point-in-time fork where `date` is an
-/// RFC 3339 / ISO-8601 `date-time` marking the generation to fork from.
-///
-/// The non-spec `group` field older hoppy releases sent was removed after a
-/// live check proved the API ignores it — the fork always lands in the source
-/// database's namespace. See `backlog/db-fork-group-field-drift.md`.
-#[derive(Debug, Clone, Serialize)]
-pub struct ForkDatabasePayload {
-    pub slug: String,
-    /// Point-in-time to fork from (RFC 3339 `date-time`).
-    pub date: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ForkDatabaseResponse {
-    pub database: Database,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct RestoreVersionDatabasePayload {
-    pub generation: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RestoreDatabaseResponse {
-    /// UUID of the restored generation.
-    pub generation: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct ListVersionsDatabasePayload {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub older_than: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub newer_than: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Generation {
-    pub created_at: String,
-    pub generation: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListVersionsResponse {
-    pub generations: Vec<Generation>,
-    pub count: u32,
-}
-
-// ---------------------------------------------------------------------------
-// Database v2
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Database2 {
-    pub name: String,
-    pub id: String,
-    pub url: String,
-    pub block_reads: bool,
-    pub block_writes: bool,
-    /// Deprecated; use `size_max_bytes`.
-    pub size_max: String,
-    /// Deprecated; use `current_size_bytes`.
-    pub current_size: String,
     pub size_max_bytes: u64,
     pub current_size_bytes: u64,
     pub storage_region: String,
@@ -306,33 +39,42 @@ pub struct Database2 {
     pub replicas_regions: Vec<String>,
 }
 
+/// One page of `GET /v3/databases`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DatabaseV2PageInfo {
+#[serde(rename_all = "PascalCase")]
+pub struct ListDatabasesResponse {
+    pub items: Vec<Database>,
     pub current_page: i64,
     pub total_items: i64,
     pub has_more_items: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListDatabaseV2Response {
-    pub databases: Vec<Database2>,
-    pub page_info: DatabaseV2PageInfo,
+/// `GET` and `PATCH /v3/databases/{db_id}` wrap the database in `Db`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct DatabaseEnvelope {
+    pub db: Database,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReadDatabaseV2Response {
-    pub database: Database2,
+/// `POST /v3/databases` and `DELETE /v3/databases/{db_id}` return only the ID.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct DatabaseIdResponse {
+    pub db_id: String,
 }
 
+/// Body for `POST /v3/databases`. The API needs at least one primary region.
 #[derive(Debug, Clone, Serialize)]
-pub struct CreateDatabaseV2Payload {
+#[serde(rename_all = "PascalCase")]
+pub struct CreateDatabase {
+    /// Lowercase letters, digits and `-`, at most 16 characters.
     pub name: String,
     pub storage_region: String,
     pub primary_regions: Vec<String>,
     pub replicas_regions: Vec<String>,
 }
 
-impl CreateDatabaseV2Payload {
+impl CreateDatabase {
     pub fn new(
         name: impl Into<String>,
         storage_region: impl Into<String>,
@@ -348,45 +90,64 @@ impl CreateDatabaseV2Payload {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateDatabaseV2Response {
-    pub db_id: String,
-}
-
+/// Body for `PATCH /v3/databases/{db_id}`. A list that is set replaces the
+/// whole list; `None` leaves it as it is.
 #[derive(Debug, Clone, Default, Serialize)]
-pub struct UpdateDatabaseV2Payload {
-    /// Primary compute region codes (e.g. `DE`, `FR`). Sent only when set.
+#[serde(rename_all = "PascalCase")]
+pub struct UpdateDatabase {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary_regions: Option<Vec<String>>,
-    /// Replica compute region codes (e.g. `UK`, `NY`). Sent only when set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replicas_regions: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpdateDatabaseV2Response {
-    pub database: Database2,
+// ---------------------------------------------------------------------------
+// Auth tokens
+// ---------------------------------------------------------------------------
+
+/// Scope of an auth-token. Spec defines two values; serialised as kebab-case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Authorization {
+    FullAccess,
+    ReadOnly,
+    /// A scope this client does not model yet (forward-compat; the raw string
+    /// is not preserved, so never send this back).
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DeletedDatabaseV2Response {
-    pub db_id: String,
-}
-
+/// Body for `PUT /v3/databases/{db_id}/auth/generate`.
 #[derive(Debug, Clone, Serialize)]
-pub struct GenerateTokenDatabaseV2Payload {
+#[serde(rename_all = "PascalCase")]
+pub struct GenerateToken {
     pub authorization: Authorization,
+    /// RFC 3339; a token without it lasts until revoked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
 }
 
-impl GenerateTokenDatabaseV2Payload {
+impl GenerateToken {
     pub fn new(authorization: Authorization) -> Self {
         Self {
             authorization,
             expires_at: None,
         }
     }
+
+    #[must_use]
+    pub fn expires_at(mut self, ts: impl Into<String>) -> Self {
+        self.expires_at = Some(ts.into());
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct GeneratedToken {
+    pub token: String,
+    #[serde(default)]
+    pub expires_at: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -397,46 +158,48 @@ impl GenerateTokenDatabaseV2Payload {
 pub type Datapoint = (String, f64);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SingleRegionChart {
-    pub data: Vec<Datapoint>,
-    #[serde(default)]
-    pub diff: Option<f64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LatencyChartData {
-    pub data: Vec<Datapoint>,
-    #[serde(default)]
-    pub diff: Option<f64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LatencySingleRegionChart {
-    /// Spec exposes `unit` as a string enum (`NoUnit | milliseconds | megabyte`).
-    /// Modelled as `String` for forward-compat.
+#[serde(rename_all = "PascalCase")]
+pub struct Chart {
     pub unit: String,
-    pub data: std::collections::BTreeMap<String, LatencyChartData>,
+    pub data: Vec<Datapoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StatsResponse {
-    pub row_read_count: SingleRegionChart,
-    pub row_write_count: SingleRegionChart,
-    pub delegated_write_requests: SingleRegionChart,
-    pub storage: SingleRegionChart,
-    pub latency: LatencySingleRegionChart,
-    pub query_count: SingleRegionChart,
+#[serde(rename_all = "PascalCase")]
+pub struct LatencySeries {
+    pub data: Vec<Datapoint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UsageResponse {
+#[serde(rename_all = "PascalCase")]
+pub struct LatencyChart {
+    pub unit: String,
+    /// By percentile: `average`, `p50`, …, `p999`.
+    pub data: BTreeMap<String, LatencySeries>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct DatabaseStatistics {
+    pub row_read_count: Chart,
+    pub row_write_count: Chart,
+    pub delegated_write_requests: Chart,
+    pub storage: Chart,
+    pub latency: LatencyChart,
+    pub query_count: Chart,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct DatabaseUsage {
     pub rows_read: u64,
     pub rows_written: u64,
     pub avg_latency_ms: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ActiveStatsResponse {
+#[serde(rename_all = "PascalCase")]
+pub struct ActiveUsage {
     pub active_db: u64,
     pub total_db: i64,
     pub total_db_size: String,
@@ -447,9 +210,10 @@ pub struct ActiveStatsResponse {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "state")]
+#[serde(tag = "State")]
 pub enum LiveStatus {
     Live {
+        #[serde(rename = "Metadata")]
         metadata: LiveStatusMetadata,
     },
     ReplicaOnly,
@@ -460,19 +224,17 @@ pub enum LiveStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 pub struct LiveStatusMetadata {
     pub main: String,
     pub replicas: Vec<String>,
 }
 
+/// By database ID. IDs the key may not see are left out by the API.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LiveMetricsForDBResponse {
-    pub live_metrics: std::collections::BTreeMap<String, LiveStatus>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LiveMetricsForGroupResponse {
-    pub live_metrics: std::collections::BTreeMap<String, LiveStatus>,
+#[serde(rename_all = "PascalCase")]
+pub struct LiveMetrics {
+    pub live_metrics: BTreeMap<String, LiveStatus>,
 }
 
 // ---------------------------------------------------------------------------
@@ -480,14 +242,23 @@ pub struct LiveMetricsForGroupResponse {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 pub struct StorageRegion {
     pub id: String,
     pub name: String,
-    /// Region group (e.g. `EU`, `NA`). Modelled as `String` for forward-compat.
+    /// Region group (e.g. `EU`, `NA`).
     pub group: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Country {
+    /// ISO 3166-1 alpha-2 code.
+    pub alpha2: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 pub struct Region {
     pub id: String,
     pub name: String,
@@ -495,45 +266,92 @@ pub struct Region {
     pub longitude: f64,
     pub group: String,
     #[serde(default)]
-    pub country: Option<serde_json::Value>,
+    pub country: Option<Country>,
 }
 
+/// The regions available to the account.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListConfigResponse {
+#[serde(rename_all = "PascalCase")]
+pub struct Config {
     pub storage_region_available: Vec<StorageRegion>,
     pub primary_regions: Vec<Region>,
     pub replica_regions: Vec<Region>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LimitsResponse {
+#[serde(rename_all = "PascalCase")]
+pub struct Limits {
     pub current_databases: u32,
     pub max_databases: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OptimalConfigResponse {
+#[serde(rename_all = "PascalCase")]
+pub struct OptimalConfig {
     pub storage_region: StorageRegion,
     pub primary_regions: Vec<Region>,
     pub replica_regions: Vec<Region>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OptimalSingleConfigResponse {
+#[serde(rename_all = "PascalCase")]
+pub struct OptimalSingleConfig {
     pub storage_region: StorageRegion,
+    /// `None` when no region is available.
     #[serde(default)]
-    pub region: Option<serde_json::Value>,
+    pub region: Option<Region>,
 }
 
 // ---------------------------------------------------------------------------
 // Error
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AppError {
-    pub error: String,
+/// The parts of a v3 problem details body (RFC 9457) worth showing.
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct Problem {
+    pub title: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// Structured detail: a string, or an object with the reasons nested in it.
     #[serde(default)]
     pub details: Option<serde_json::Value>,
+}
+
+impl Problem {
+    /// `detail`, then the reasons found in `details`.
+    pub fn message(&self) -> String {
+        let mut parts = vec![self.detail.clone().unwrap_or_else(|| self.title.clone())];
+        if let Some(details) = &self.details {
+            let mut reasons = Vec::new();
+            collect_reasons(details, &mut reasons);
+            if reasons.is_empty() && !details.is_null() {
+                reasons.push(details.to_string());
+            }
+            parts.extend(reasons);
+        }
+        parts.join(": ")
+    }
+}
+
+/// bunny puts the reason in a bare string, in `Err`, or in the `Error` of each
+/// `SchemaValidation` entry.
+fn collect_reasons(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(s) => out.push(s.clone()),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_reasons(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for key in ["Err", "Error", "SchemaValidation"] {
+                if let Some(v) = map.get(key) {
+                    collect_reasons(v, out);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -560,6 +378,58 @@ pub struct PingResult {
 mod tests {
     use super::*;
 
+    fn problem(json: serde_json::Value) -> String {
+        serde_json::from_value::<Problem>(json).unwrap().message()
+    }
+
+    #[test]
+    fn problem_messages_include_the_reason() {
+        // All four seen live on 2026-12-23.
+        assert_eq!(
+            problem(serde_json::json!({
+                "type": "about:blank", "title": "Not Found", "status": 404,
+                "detail": "The database has not been found."
+            })),
+            "The database has not been found."
+        );
+        assert_eq!(
+            problem(serde_json::json!({
+                "title": "Bad Request", "detail": "Issue with query string",
+                "details": "missing field `page`"
+            })),
+            "Issue with query string: missing field `page`"
+        );
+        assert_eq!(
+            problem(serde_json::json!({
+                "title": "Bad Request", "detail": "invalid request",
+                "details": {"Err": "Name: `a_b` is not a slug"}
+            })),
+            "invalid request: Name: `a_b` is not a slug"
+        );
+        assert_eq!(
+            problem(serde_json::json!({
+                "title": "Bad Request", "detail": "invalid request",
+                "details": {"SchemaValidation": [{
+                    "InstanceLocation": "/PrimaryRegions/0",
+                    "Error": "\"de\" is not one of [\"DE\"]"
+                }]}
+            })),
+            "invalid request: \"de\" is not one of [\"DE\"]"
+        );
+    }
+
+    #[test]
+    fn problem_messages_never_drop_unknown_details() {
+        assert_eq!(
+            problem(serde_json::json!({"title": "Conflict", "details": {"Max": 1}})),
+            r#"Conflict: {"Max":1}"#
+        );
+        assert_eq!(
+            problem(serde_json::json!({"title": "Conflict", "detail": null, "details": null})),
+            "Conflict"
+        );
+    }
+
     #[test]
     fn unknown_authorization_deserialises_but_refuses_to_serialise() {
         assert_eq!(
@@ -570,124 +440,48 @@ mod tests {
     }
 
     #[test]
-    fn authorization_serialises_kebab() {
+    fn token_body_has_pascal_keys_and_kebab_scope() {
+        let body = GenerateToken::new(Authorization::ReadOnly);
         assert_eq!(
-            serde_json::to_string(&Authorization::FullAccess).unwrap(),
-            "\"full-access\""
+            serde_json::to_value(&body).unwrap(),
+            serde_json::json!({"Authorization": "read-only"})
         );
+        let body = GenerateToken::new(Authorization::FullAccess).expires_at("2027-01-01T00:00:00Z");
         assert_eq!(
-            serde_json::to_string(&Authorization::ReadOnly).unwrap(),
-            "\"read-only\""
+            serde_json::to_value(&body).unwrap(),
+            serde_json::json!({
+                "Authorization": "full-access", "ExpiresAt": "2027-01-01T00:00:00Z"
+            })
         );
     }
 
     #[test]
-    fn database_deserialises_minimal() {
-        let json = r#"{
-            "name": "my-app",
-            "id": "db_01H0",
-            "url": "libsql://group_01-my-app.lite.bunnydb.net/",
-            "block_reads": false,
-            "block_writes": false,
-            "allow_attach": false,
-            "group_id": "group_01",
-            "group_name": "EU",
-            "is_schema": false,
-            "version": "0.24.30",
-            "size_max": "10737418240",
-            "current_size": "16384"
-        }"#;
-        let db: Database = serde_json::from_str(json).unwrap();
-        assert_eq!(db.id, "db_01H0");
-        assert!(db.url.ends_with('/'));
-        assert!(db.schema.is_none());
-    }
+    fn live_status_round_trips() {
+        let live = serde_json::json!({
+            "State": "Live", "Metadata": {"Main": "DE", "Replicas": ["FR"]}
+        });
+        let status: LiveStatus = serde_json::from_value(live.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&status).unwrap(), live);
 
-    #[test]
-    fn live_status_unknown_fallback() {
-        let json = r#"{"state":"FuturePending"}"#;
-        let status: LiveStatus = serde_json::from_str(json).unwrap();
+        let status: LiveStatus = serde_json::from_str(r#"{"State":"FuturePending"}"#).unwrap();
         assert!(matches!(status, LiveStatus::Unknown));
     }
 
     #[test]
-    fn live_status_live_with_metadata() {
-        let json = r#"{"state":"Live","metadata":{"main":"DE","replicas":["FR"]}}"#;
-        let status: LiveStatus = serde_json::from_str(json).unwrap();
-        match status {
-            LiveStatus::Live { metadata } => {
-                assert_eq!(metadata.main, "DE");
-                assert_eq!(metadata.replicas, vec!["FR".to_owned()]);
-            }
-            _ => panic!("expected Live"),
-        }
+    fn country_code_key_matches_the_api() {
+        let country: Country = serde_json::from_str(r#"{"Alpha2":"DE"}"#).unwrap();
+        assert_eq!(country.alpha2, "DE");
     }
 
     #[test]
-    fn create_payload_serialises() {
-        let body = CreateDatabasePayload::new("my-app", "group_123");
-        let v = serde_json::to_value(&body).unwrap();
-        assert_eq!(v["slug"], "my-app");
-        assert_eq!(v["group"], "group_123");
-    }
-
-    #[test]
-    fn token_payload_skips_none_expires() {
-        let body = GenerateTokenDatabasePayload::new(Authorization::FullAccess);
-        let v = serde_json::to_value(&body).unwrap();
-        assert_eq!(v["authorization"], "full-access");
-        assert!(v.get("expires_at").is_none());
-    }
-
-    #[test]
-    fn datapoint_tuple_deserialises() {
-        let json = r#"["2026-05-07T00:00:00Z", 1.5]"#;
-        let dp: Datapoint = serde_json::from_str(json).unwrap();
-        assert_eq!(dp.0, "2026-05-07T00:00:00Z");
-        assert!((dp.1 - 1.5).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn update_group_payload_skips_none_fields() {
-        let body = UpdateDatabaseGroupPayload {
-            display_name: Some("EU".to_owned()),
-            ..Default::default()
-        };
-        let v = serde_json::to_value(&body).unwrap();
-        assert_eq!(v["display_name"], "EU");
-        assert!(v.get("primary_regions").is_none());
-        assert!(v.get("replicas_regions").is_none());
-    }
-
-    #[test]
-    fn update_group_payload_serialises_regions() {
-        let body = UpdateDatabaseGroupPayload {
-            display_name: None,
-            primary_regions: Some(vec!["DE".to_owned(), "FR".to_owned()]),
-            replicas_regions: Some(vec!["UK".to_owned()]),
-        };
-        let v = serde_json::to_value(&body).unwrap();
-        assert!(v.get("display_name").is_none());
-        assert_eq!(v["primary_regions"], serde_json::json!(["DE", "FR"]));
-        assert_eq!(v["replicas_regions"], serde_json::json!(["UK"]));
-    }
-
-    #[test]
-    fn update_v2_payload_has_no_name_field_and_skips_none() {
-        // The non-spec `name` field was removed in iter-68; the payload now
-        // only carries the spec's region arrays, both skipped when unset.
-        let body = UpdateDatabaseV2Payload::default();
-        let v = serde_json::to_value(&body).unwrap();
-        assert!(v.get("name").is_none(), "name must not be serialised");
-        assert!(v.get("primary_regions").is_none());
-        assert!(v.get("replicas_regions").is_none());
-
-        let body = UpdateDatabaseV2Payload {
-            primary_regions: Some(vec!["DE".to_owned()]),
-            replicas_regions: Some(vec!["UK".to_owned(), "NY".to_owned()]),
-        };
-        let v = serde_json::to_value(&body).unwrap();
-        assert_eq!(v["primary_regions"], serde_json::json!(["DE"]));
-        assert_eq!(v["replicas_regions"], serde_json::json!(["UK", "NY"]));
+    fn update_body_skips_lists_that_are_not_set() {
+        let v = serde_json::to_value(UpdateDatabase::default()).unwrap();
+        assert_eq!(v, serde_json::json!({}));
+        let v = serde_json::to_value(UpdateDatabase {
+            primary_regions: None,
+            replicas_regions: Some(vec![]),
+        })
+        .unwrap();
+        assert_eq!(v, serde_json::json!({"ReplicasRegions": []}));
     }
 }

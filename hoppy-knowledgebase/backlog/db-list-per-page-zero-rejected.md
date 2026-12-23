@@ -2,12 +2,13 @@
 title: db list --per-page 0 now rejected by the API (default changed to 50)
 type: backlog
 date: 2026-10-23
-status: planned
+status: resolved
 priority: low
 origin: openapi-drift-2026-10-23
 tags:
   - database
   - api-drift
+resolved-in: iter-93
 ---
 
 # `GET /v2/databases` `per_page` semantics changed
@@ -19,6 +20,6 @@ An explicit `--per-page 0` passes through `list_databases_v2`
 (`crates/bunny-net-api/src/database/client.rs:320`) and now fails with a 400.
 `GET /v1/groups/{id}` also documents 404 now.
 
-- [ ] Validate `--per-page >= 1` in the CLI (clap range)
+- [x] Validate `--per-page >= 1` in the CLI (clap range)
 
 See [[research/openapi-drift-2026-10-23]].
