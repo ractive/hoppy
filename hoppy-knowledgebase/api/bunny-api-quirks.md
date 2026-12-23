@@ -389,6 +389,16 @@ configs for app ids that don't exist. Don't rely on it to catch typos.
 - **Shield zones cannot be deleted** (no API). Deleting the pull zone leaves an
   orphaned shield zone; dogfooding leaves one behind per run.
 
+## Scoped API keys (checked live 2026-12-22)
+
+- Secrets are **`null`**, not missing, when the key lacks `.Update`: storage
+  zone `Password`, library `ApiKey`. Never model them as a plain `String`
+  without `null_to_empty_string`.
+- A blocked IP address and a missing permission give the identical 403.
+- Database v1 rejects every scoped key; the Storage API accepts only zone
+  passwords; the Stream API accepts the scoped key itself.
+- Full table: [[research/openapi-drift-2026-12-22]].
+
 ## Related
 
 - [[api/bunny-api-client-patterns]] — how patterns handle these quirks

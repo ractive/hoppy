@@ -2,6 +2,7 @@ use crate::auth;
 use crate::cli::{AuthAction, OutputFormat};
 use crate::output;
 use anyhow::{Context, Result};
+use bunny_net_api::core::ApiError;
 use bunny_net_api::core::types::BillingDetails;
 
 // ---------------------------------------------------------------------------
@@ -14,6 +15,17 @@ struct AccountRow {
     field: String,
     #[tabled(rename = "Value")]
     value: String,
+}
+
+/// `true` when bunny recognised the scoped key and only refused the billing
+/// data, normally because the key has no `Billing.Read` permission.
+///
+/// A key used from an IP address it does not allow gets the identical error,
+/// so this proves the key exists and has not expired, not that it can be used
+/// from here.
+fn is_known_scoped_key(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<ApiError>()
+        .is_some_and(|e| e.error_key == "scopedApiKey.forbidden")
 }
 
 fn billing_to_rows(b: &BillingDetails) -> Vec<AccountRow> {
@@ -104,7 +116,16 @@ async fn handle_check(
         record,
         reveal_secrets: reveal,
     })?;
-    let billing = client.get_billing().await?;
+    let billing = match client.get_billing().await {
+        Ok(billing) => billing,
+        Err(err) if is_known_scoped_key(&err) => {
+            if !quiet {
+                print_scoped_without_billing(format);
+            }
+            return Ok(());
+        }
+        Err(err) => return Err(err),
+    };
 
     // `auth check` is a predicate command: exit code carries the
     // success/failure signal. Under `--quiet` we skip the payload entirely
@@ -128,4 +149,54 @@ async fn handle_check(
 
     output::hints::tip("hoppy pull-zone list");
     Ok(())
+}
+
+fn print_scoped_without_billing(format: OutputFormat) {
+    if let OutputFormat::Json = format {
+        println!(
+            "{:#}",
+            serde_json::json!({ "ApiKey": "recognised", "Scoped": true, "BillingAccess": false })
+        );
+        return;
+    }
+    let row = |field: &str, value: &str| AccountRow {
+        field: field.to_owned(),
+        value: value.to_owned(),
+    };
+    output::print_data(
+        &[
+            row("API Key", "recognised (scoped)"),
+            row(
+                "Billing",
+                "refused: no Billing.Read permission, or this IP is not allowed",
+            ),
+        ],
+        format,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn api_error(error_key: &str, status_code: u16) -> anyhow::Error {
+        anyhow::Error::new(ApiError {
+            message: String::new(),
+            error_key: error_key.to_owned(),
+            status_code,
+        })
+    }
+
+    #[test]
+    fn only_a_scoped_forbidden_error_counts_as_recognised() {
+        assert!(is_known_scoped_key(&api_error(
+            "scopedApiKey.forbidden",
+            403
+        )));
+        assert!(!is_known_scoped_key(&api_error(
+            "authentication.failed",
+            401
+        )));
+        assert!(!is_known_scoped_key(&anyhow::anyhow!("connection refused")));
+    }
 }

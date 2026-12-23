@@ -194,6 +194,8 @@ pub async fn handle(
             region,
             replication_regions,
             zone_tier,
+            ftp_enabled,
+            sftp_enabled,
         } => {
             let mut body = CreateStorageZone::new(name, region);
             if !replication_regions.is_empty() {
@@ -201,6 +203,12 @@ pub async fn handle(
             }
             if let Some(tier) = zone_tier {
                 body = body.zone_tier(i64::from(*tier));
+            }
+            if let Some(enabled) = ftp_enabled {
+                body = body.ftp_enabled(*enabled);
+            }
+            if let Some(enabled) = sftp_enabled {
+                body = body.sftp_enabled(*enabled);
             }
             let created = client.create_storage_zone(&body).await?;
             // The create response returns a literal "string" placeholder for Password/
@@ -223,14 +231,18 @@ pub async fn handle(
             rewrite_404_to_200,
             custom_404_file_path,
             origin_url,
+            ftp_enabled,
+            sftp_enabled,
         } => {
             let id = id.get();
             if rewrite_404_to_200.is_none()
                 && custom_404_file_path.is_none()
                 && origin_url.is_none()
+                && ftp_enabled.is_none()
+                && sftp_enabled.is_none()
             {
                 bail!(
-                    "at least one update flag is required (--rewrite-404-to-200, --custom-404-file-path, or --origin-url)"
+                    "at least one update flag is required (--rewrite-404-to-200, --custom-404-file-path, --origin-url, --ftp-enabled, or --sftp-enabled)"
                 );
             }
             let mut body = UpdateStorageZone::new();
@@ -242,6 +254,12 @@ pub async fn handle(
             }
             if let Some(url) = origin_url {
                 body = body.origin_url(url);
+            }
+            if let Some(enabled) = ftp_enabled {
+                body = body.ftp_enabled(*enabled);
+            }
+            if let Some(enabled) = sftp_enabled {
+                body = body.sftp_enabled(*enabled);
             }
             client.update_storage_zone(*id, &body).await?;
             output::print_mutation_result(

@@ -6,6 +6,7 @@ use crate::auth;
 use crate::cli::{
     ApikeyAction, BillingAction, CountryAction, OutputFormat, RegionAction, UserAction,
 };
+use crate::commands::scoped_keys;
 use crate::commands::search_extra::{ExtraResult, extra_results};
 use crate::output;
 use crate::redact::placeholder;
@@ -240,10 +241,20 @@ pub async fn handle_apikey(
     format: OutputFormat,
     debug: bool,
     dry_run: bool,
+    yes: bool,
     reveal_global: bool,
     record: Option<&str>,
 ) -> Result<()> {
     match action {
+        ApikeyAction::Scoped { action } => {
+            let opts = auth::ClientOpts {
+                debug,
+                dry_run,
+                record,
+                reveal_secrets: reveal_global,
+            };
+            scoped_keys::handle(action, format, yes, &opts).await?;
+        }
         ApikeyAction::List {
             page,
             per_page,

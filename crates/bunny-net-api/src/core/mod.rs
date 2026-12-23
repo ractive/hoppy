@@ -26,11 +26,16 @@
 //! ```
 
 pub mod client;
+pub mod scoped_keys;
 pub mod serde_helpers;
 pub mod types;
 
 // Flat re-exports for ergonomic `use bunny_net_api::core::CoreClient` imports.
 pub use client::CoreClient;
+pub use scoped_keys::{
+    CopyScopedApiKey, CreateScopedApiKey, CreatedScopedApiKey, ScopedApiKey, ScopedApiKeyResource,
+    ScopedPermission, ScopedResourceType, is_scoped_api_key,
+};
 pub use types::{
     AccountStatistics, AddDnsRecord, AddOrUpdateEdgeRule, ApiError, ApiKey, AuditLogOrder,
     BillingDetails, BillingRecord, BillingSummaryEntry, Country, CreateDnsZone, CreatePullZone,

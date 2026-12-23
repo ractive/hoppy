@@ -10,8 +10,8 @@ use crate::output::{self, PaginatedListJson};
 use crate::progress;
 use crate::redact::{RedactConfig, placeholder, redact_secrets_in_json};
 use anyhow::{Context as _, Result, bail};
-use bunny_net_api::core::CoreClient;
 use bunny_net_api::core::types::{CreateVideoLibrary, UpdateVideoLibrary, VideoLibrary};
+use bunny_net_api::core::{CoreClient, is_scoped_api_key};
 use bunny_net_api::stream::types::{Chapter, Collection, MetaTag, Moment, Video};
 use bunny_net_api::stream::{
     CreateCollection, CreateVideo, EncoderOutputCodec, FetchVideo, ResolutionsCleanupModel,
@@ -678,35 +678,23 @@ async fn resolve_stream_client(
     library_id: i64,
     opts: &auth::ClientOpts<'_>,
 ) -> Result<StreamClient> {
-    if let Some(key) = auth::get_stream_key() {
-        let mut client = StreamClient::new(key);
-        client = if let Some(url) = auth::get_stream_url() {
-            client.with_base_url(url)
-        } else {
-            client
-        };
-        client = client
-            .with_debug(opts.debug)
-            .with_debug_reveal_secrets(opts.reveal_secrets)
-            .with_dry_run(opts.dry_run);
-        if let Some(dir) = auth::get_record_dir(opts.record) {
-            client = client.with_record(dir);
+    let key = match auth::get_stream_key() {
+        Some(key) => key,
+        None => {
+            let account_key = auth::get_api_key()?;
+            if is_scoped_api_key(&account_key) {
+                // The Stream API takes scoped keys directly, and the library's
+                // own key is hidden from a key with only `VideoLibrary.Read`.
+                account_key
+            } else {
+                fetch_library_api_key(library_id, opts).await?
+            }
         }
-        return Ok(client);
-    }
-    // GET — always runs, even under `--dry-run`, so the library key can
-    // still be resolved before the first mutating request is blocked.
-    let core = auth::core_client(opts)?;
-    let lib = core.get_video_library(library_id).await?;
-    if lib.api_key.is_empty() {
-        bail!("could not determine stream API key for library {library_id}; set BUNNY_STREAM_KEY");
-    }
-    let mut client = StreamClient::new(&lib.api_key);
-    client = if let Some(url) = auth::get_stream_url() {
-        client.with_base_url(url)
-    } else {
-        client
     };
+    let mut client = StreamClient::new(key);
+    if let Some(url) = auth::get_stream_url() {
+        client = client.with_base_url(url);
+    }
     client = client
         .with_debug(opts.debug)
         .with_debug_reveal_secrets(opts.reveal_secrets)
@@ -720,17 +708,30 @@ async fn resolve_stream_client(
 /// Resolve the raw Stream API key for a library.
 ///
 /// The TUS resumable-upload path needs the key itself (not a wrapped client)
-/// to compute the presigned signature. Mirrors the resolution order in
-/// [`resolve_stream_client`]: prefer `BUNNY_STREAM_KEY`, else fetch the library
-/// via the core API and read its `ApiKey`.
+/// to compute the presigned signature, and that signature is only valid for the
+/// library's own key: prefer `BUNNY_STREAM_KEY`, else read the library's
+/// `ApiKey`.
 async fn resolve_stream_api_key(library_id: i64, opts: &auth::ClientOpts<'_>) -> Result<String> {
-    if let Some(key) = auth::get_stream_key() {
-        return Ok(key);
+    match auth::get_stream_key() {
+        Some(key) => Ok(key),
+        None => fetch_library_api_key(library_id, opts).await,
     }
-    let core = auth::core_client(opts)?;
-    let lib = core.get_video_library(library_id).await?;
+}
+
+/// Read a library's `ApiKey` via the core API.
+///
+/// A GET, so it always runs, even under `--dry-run`: the key can still be
+/// resolved before the first mutating request is blocked.
+async fn fetch_library_api_key(library_id: i64, opts: &auth::ClientOpts<'_>) -> Result<String> {
+    let lib = auth::core_client(opts)?
+        .get_video_library(library_id)
+        .await?;
     if lib.api_key.is_empty() {
-        bail!("could not determine stream API key for library {library_id}; set BUNNY_STREAM_KEY");
+        bail!(
+            "could not determine the stream API key for library {library_id}: set \
+             BUNNY_STREAM_KEY (a scoped BUNNY_API_KEY only sees it with the \
+             VideoLibrary.Update permission)"
+        );
     }
     Ok(lib.api_key)
 }
@@ -876,6 +877,14 @@ async fn handle_video(
                 generate_moments: *generate_moments,
             };
             let stream = resolve_stream_client(*library_id, &opts).await?;
+            // The resumable TUS path signs with the library's own API key.
+            // Resolve it before creating the video, so that a key that cannot
+            // read it fails without leaving an empty video behind.
+            let tus_api_key = if *resumable {
+                Some(resolve_stream_api_key(*library_id, &opts).await?)
+            } else {
+                None
+            };
             let video_title = title.as_deref().unwrap_or_else(|| {
                 std::path::Path::new(file)
                     .file_name()
@@ -904,10 +913,7 @@ async fn handle_video(
                 stream.create_video(*library_id, &create_body).await?
             };
 
-            if *resumable {
-                // Resumable TUS path: needs the library's Stream API key to
-                // compute the presigned signature.
-                let api_key = resolve_stream_api_key(*library_id, &opts).await?;
+            if let Some(api_key) = tus_api_key {
                 let mut uploader = TusUploader::new(*library_id, api_key, &video.guid)
                     .with_debug(debug)
                     .with_dry_run(dry_run);

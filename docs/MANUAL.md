@@ -216,6 +216,13 @@ because the bunny API silently 500s on overlong values.
 hoppy apikey list
 hoppy apikey list --reveal
 
+# Scoped API keys — limited to permissions, resources and IPs, with an expiry
+hoppy apikey scoped permissions
+hoppy apikey scoped create --name purge-from-ci --expiry 2027-03-31 \
+  --permission PullZone.Purge --resource pullzone=12345
+hoppy apikey scoped list
+hoppy apikey scoped delete <id>
+
 # Billing summary + payment requests
 hoppy billing summary
 hoppy billing payment-requests
@@ -281,9 +288,28 @@ the contract.
 
 | Variable | Description |
 |----------|-------------|
-| `BUNNY_API_KEY` | **Required.** Your bunny.net API key. |
+| `BUNNY_API_KEY` | **Required.** Your bunny.net API key: the account key or a [scoped key](#using-a-scoped-api-key). |
 | `BUNNY_STORAGE_KEY` | Storage zone API key (optional — auto-resolved from zone details if not set). |
 | `BUNNY_STREAM_KEY` | Stream library API key (optional — auto-resolved from library details if not set). |
+
+### Using a scoped API key
+
+A scoped key (`bnyscpd_…`) goes into `BUNNY_API_KEY` like the account key and
+is the better choice for CI and agents. Create one with
+`hoppy apikey scoped create`, which prints the key once. Some commands need
+more than the obvious permission:
+
+| Command | Needs |
+|---------|-------|
+| `storage ls`, `storage download` | `StorageZone.Read` on all storage zones, or `BUNNY_STORAGE_KEY` |
+| `storage upload`, `storage rm` | `StorageZone.Update` on all storage zones, or `BUNNY_STORAGE_KEY` |
+| `stream video upload --resumable` | `VideoLibrary.Update`, or `BUNNY_STREAM_KEY` |
+| `db` | Use `db v2 …`: bunny's v1 database API rejects scoped keys |
+| `apikey`, `search`, `user` | The account key: bunny does not accept scoped keys here (`apikey scoped` also works with a `--global-allow` key) |
+
+A key limited to selected resources can `get` those by id but cannot `list`.
+`auth check` confirms that bunny recognises the key, but a key that is blocked
+from your IP address looks the same as one without `Billing.Read`.
 
 ## Testing
 

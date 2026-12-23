@@ -1,0 +1,16 @@
+{
+  "Billing": {
+    "DisplayName": "Billing",
+    "Description": "Invoices and usage",
+    "Permissions": { "Billing.Read": { "WildcardOnly": true } }
+  },
+  "PullZone": {
+    "DisplayName": "CDN Pull Zones",
+    "Description": "Pull zones and their settings",
+    "Permissions": {
+      "PullZone.Create": { "WildcardOnly": true },
+      "PullZone.Purge": { "WildcardOnly": false },
+      "PullZone.Read": { "WildcardOnly": false }
+    }
+  }
+}

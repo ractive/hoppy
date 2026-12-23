@@ -30,6 +30,9 @@ const SENSITIVE_KEY_PATTERNS: &[&str] = &[
     "fullname",
 ];
 
+/// Prefix of every scoped bunny.net API key.
+pub const SCOPED_API_KEY_PREFIX: &str = "bnyscpd_";
+
 /// Returns `true` when the object key suggests a sensitive value.
 ///
 /// A bare `Key` (exact match, case-insensitive) is treated as sensitive too:
@@ -46,9 +49,9 @@ pub fn is_sensitive_key(key: &str) -> bool {
 /// Returns `true` when the string value itself looks sensitive:
 /// - A URL carrying `?token=`, `&token=`, `signature=`, or `expires=`
 /// - A JWT (`eyJ`-prefixed, three base64url-ish segments separated by `.`)
-/// - A bunny.net account API key (two concatenated UUIDs, 72 chars)
+/// - A bunny.net API key, account or scoped (see [`is_bunny_api_key`])
 pub fn is_sensitive_value(value: &str) -> bool {
-    is_signed_url(value) || is_jwt(value) || is_account_api_key(value)
+    is_signed_url(value) || is_jwt(value) || is_bunny_api_key(value)
 }
 
 fn is_signed_url(s: &str) -> bool {
@@ -76,6 +79,15 @@ fn is_jwt(s: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'=')
     })
+}
+
+/// Returns `true` when the value is, or contains, a bunny.net API key:
+/// - the account key: two concatenated UUIDs, 72 chars
+/// - a scoped key: anything containing `bnyscpd_`. Matching the prefix alone,
+///   anywhere in the string, does not depend on the key's length or alphabet
+///   and also catches a key embedded in a URL, header or command line.
+pub fn is_bunny_api_key(value: &str) -> bool {
+    is_account_api_key(value) || value.contains(SCOPED_API_KEY_PREFIX)
 }
 
 /// bunny.net account API keys are two concatenated UUIDs (72 chars).
@@ -223,7 +235,7 @@ mod tests {
     #[test]
     fn bare_key_field_is_redacted() {
         // GET /apikey returns the account API key under exactly "Key".
-        let result = redacted(json!({ "Key": "eda66cfe-8fd7-4040-997f-77a6c66fe488" }));
+        let result = redacted(json!({ "Key": "11111111-2222-4333-8444-555555555555" }));
         assert_eq!(result["Key"], "<redacted>");
     }
 
@@ -243,9 +255,34 @@ mod tests {
     #[test]
     fn account_api_key_value_redacted_under_any_field() {
         // Two concatenated UUIDs — the bunny.net account API key shape.
-        let key = "eda66cfe-8fd7-4040-997f-77a6c66fe488ea41a773-201d-4cbf-81df-1735d605b486";
+        let key = "11111111-2222-4333-8444-55555555555566666666-7777-4888-9999-000000000000";
         let result = redacted(json!({ "SomeHarmlessField": key }));
         assert_eq!(result["SomeHarmlessField"], "<redacted>");
+    }
+
+    #[test]
+    fn scoped_api_key_value_redacted_under_any_field() {
+        let key = "bnyscpd_aB3-dE6_gH9jK2mN5pQ8rS1tU4vW7xY0zA3bC6dE9fG2h";
+        let result = redacted(json!({
+            "SomeHarmlessField": key,
+            "command": format!("curl -H 'AccessKey: {key}' https://api.bunny.net"),
+            "list": [key],
+        }));
+        assert_eq!(result["SomeHarmlessField"], "<redacted>");
+        assert_eq!(result["command"], "<redacted>");
+        assert_eq!(result["list"][0], "<redacted>");
+    }
+
+    #[test]
+    fn scoped_key_metadata_stays_readable() {
+        let result = redacted(json!({
+            "Id": "d5WLkwqYc4Jx",
+            "Name": "purge-from-ci",
+            "Permissions": ["pullzone.purge"],
+        }));
+        assert_eq!(result["Id"], "d5WLkwqYc4Jx");
+        assert_eq!(result["Name"], "purge-from-ci");
+        assert_eq!(result["Permissions"][0], "pullzone.purge");
     }
 
     #[test]

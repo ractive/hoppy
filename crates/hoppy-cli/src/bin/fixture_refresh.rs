@@ -1526,12 +1526,9 @@ mod leak_audit {
     //! Three built-in rules plus an optional user-supplied pattern file:
     //! - Email-shaped strings outside `example.com` / `example.org` and not
     //!   the literal `<redacted>` sentinel.
-    //! - 72-char double-UUID strings (the bunny.net account API key shape —
-    //!   two concatenated 8-4-4-4-12 hex UUIDs). Re-implemented here (not
-    //!   imported) because `bunny_net_api::recording::redact` is a private
-    //!   module of the `bunny-net-api` crate; see
-    //!   `crates/bunny-net-api/src/recording/redact.rs::is_account_api_key`
-    //!   for the canonical version this mirrors.
+    //! - bunny.net API keys, account or scoped, as recognised by the redactor
+    //!   itself (`recording::redact::is_bunny_api_key`), so the audit and the
+    //!   redactor cannot disagree about what a key looks like.
     //! - String values under secret-ish key names (`*key*`, `*token*`,
     //!   `*password*`, `*secret*`, case-insensitive) that aren't
     //!   `<redacted>`, null, or empty.
@@ -1546,6 +1543,7 @@ mod leak_audit {
     use std::path::Path;
 
     use anyhow::{Context, Result};
+    use bunny_net_api::recording::redact::is_bunny_api_key;
     use regex::Regex;
     use serde_json::Value;
 
@@ -1584,21 +1582,6 @@ mod leak_audit {
             return false;
         }
         SECRET_KEY_PATTERNS.iter().any(|pat| lower.contains(pat))
-    }
-
-    /// bunny.net account API keys are two concatenated UUIDs (72 chars).
-    /// Mirrors `bunny_net_api::recording::redact::is_account_api_key`.
-    pub fn is_double_uuid(s: &str) -> bool {
-        let bytes = s.as_bytes();
-        bytes.len() == 72 && is_uuid(&bytes[..36]) && is_uuid(&bytes[36..])
-    }
-
-    fn is_uuid(bytes: &[u8]) -> bool {
-        bytes.len() == 36
-            && bytes.iter().enumerate().all(|(i, b)| match i {
-                8 | 13 | 18 | 23 => *b == b'-',
-                _ => b.is_ascii_hexdigit(),
-            })
     }
 
     /// Very small email matcher: local@domain.tld with no whitespace. Good
@@ -1716,11 +1699,11 @@ mod leak_audit {
             }
             Value::String(s) => {
                 if !is_redacted_or_empty(s) {
-                    if is_double_uuid(s) {
+                    if is_bunny_api_key(s) {
                         hits.push(LeakHit {
                             recording_rel: recording_rel.to_string(),
                             key_path: path.clone(),
-                            rule: "double-UUID account API key shape".to_string(),
+                            rule: "bunny.net API key shape".to_string(),
                         });
                     }
                     if let Some(domain) = email_domain(s)
@@ -1790,12 +1773,20 @@ mod leak_audit {
         }
 
         #[test]
+        fn flags_scoped_api_key_value() {
+            let v = json!({"SomeField": "bnyscpd_aB3-dE6_gH9jK2mN5pQ8rS1tU4vW7xY0zA3bC6dE9fG2h"});
+            let hits = scan("core/x.json", &v, &[]);
+            assert_eq!(hits.len(), 1);
+            assert!(hits[0].rule.contains("API key shape"));
+        }
+
+        #[test]
         fn flags_double_uuid_value() {
-            let key = "eda66cfe-8fd7-4040-997f-77a6c66fe488ea41a773-201d-4cbf-81df-1735d605b486";
+            let key = "11111111-2222-4333-8444-55555555555566666666-7777-4888-9999-000000000000";
             let v = json!({ "SomeHarmlessField": key });
             let hits = scan("core/x.json", &v, &[]);
             assert_eq!(hits.len(), 1);
-            assert!(hits[0].rule.contains("double-UUID"));
+            assert!(hits[0].rule.contains("API key shape"));
         }
 
         #[test]

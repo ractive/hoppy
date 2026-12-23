@@ -267,8 +267,11 @@ pub struct PaginatedList<T> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ApiError {
+    #[serde(default, alias = "errorKey")]
     pub error_key: Option<String>,
+    #[serde(default, alias = "field")]
     pub field: Option<String>,
+    #[serde(default, alias = "message")]
     pub message: Option<String>,
 }
 

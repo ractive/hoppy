@@ -252,6 +252,7 @@ async fn run(cli: Cli) {
                 cli.format,
                 cli.debug,
                 cli.dry_run,
+                yes,
                 cli.reveal,
                 record,
             )
@@ -333,7 +334,11 @@ async fn run(cli: Cli) {
             print_dry_run_preview(skipped, cli.format);
             return;
         }
-        output::print_error(&format!("{err:#}"), cli.format);
+        let message = format!("{err:#}");
+        output::print_error(&message, cli.format);
+        if let Some(tip) = auth::scoped_key_tip(&message) {
+            output::hints::tip(tip);
+        }
         std::process::exit(1);
     }
 }

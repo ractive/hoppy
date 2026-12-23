@@ -288,6 +288,9 @@ pub enum RegistryType {
     GitHub,
     #[serde(alias = "bunnyRegistry")]
     BunnyRegistry,
+    /// Any OCI-compliant registry (GitLab, Harbor, Quay, …).
+    #[serde(alias = "oci")]
+    Oci,
     /// A value this client does not model yet (forward-compat; the raw
     /// string is not preserved).
     #[serde(other, skip_serializing)]
@@ -1950,6 +1953,7 @@ mod tests {
             ("dockerHub", RegistryType::DockerHub),
             ("gitHub", RegistryType::GitHub),
             ("bunnyRegistry", RegistryType::BunnyRegistry),
+            ("oci", RegistryType::Oci),
         ] {
             let got: RegistryType = serde_json::from_str(&format!("\"{raw}\"")).unwrap();
             assert_eq!(got, want, "{raw}");

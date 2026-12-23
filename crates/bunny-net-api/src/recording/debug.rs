@@ -78,7 +78,7 @@ pub fn format_debug_body(bytes: &[u8], reveal: bool) -> String {
 ///
 /// A key matching the sensitive rules force-redacts every string and
 /// number leaf beneath it (arrays of tokens included); a string value
-/// that itself looks sensitive (JWT, signed URL, 72-char account key)
+/// that itself looks sensitive (JWT, signed URL, account or scoped API key)
 /// is redacted wherever it appears.
 fn redact_debug_body(value: &mut serde_json::Value) {
     redact_debug_value(value, false);
@@ -184,6 +184,14 @@ mod tests {
         let out = format_debug_body(&serde_json::to_vec(&body).unwrap(), false);
         assert!(!out.contains("token=abc123"), "signed URL leaked: {out}");
         assert!(!out.contains("eyJhbGciOiJIUzI1NiJ9"), "JWT leaked: {out}");
+    }
+
+    #[test]
+    fn format_debug_body_redacts_scoped_api_key_anywhere() {
+        let key = "bnyscpd_aB3-dE6_gH9jK2mN5pQ8rS1tU4vW7xY0zA3bC6dE9fG2h";
+        let body = serde_json::json!({"Id": "abc", "Key": key, "Note": key});
+        let out = format_debug_body(&serde_json::to_vec(&body).unwrap(), false);
+        assert!(!out.contains("bnyscpd_"), "scoped key leaked: {out}");
     }
 
     #[test]
